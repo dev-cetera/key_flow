@@ -460,7 +460,7 @@ void main() {
     testWidgets('run checks args before anything changes', (tester) async {
       await tester.pumpWidget(app());
       await expectLater(
-        controller.run('add', args: {'text': 3}),
+        controller.run('add', input: {'text': 3}),
         throwsArgumentError,
       );
       await expectLater(controller.run('add'), throwsArgumentError);
@@ -469,7 +469,7 @@ void main() {
 
     testWidgets('runTool passes args', (tester) async {
       await tester.pumpWidget(app());
-      await controller.runTool('add', args: {'text': 'Eggs'});
+      await controller.runTool('add', {'text': 'Eggs'});
       expect(log, ['add Eggs']);
     });
   });

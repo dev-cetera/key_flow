@@ -99,13 +99,13 @@ final class KeyFlowWebBridge {
   }
 
   /// Runs a command; see [KeyFlowController.run].
-  Future<void> run(String id, Object? args) {
-    return controller.run(id, args: _args(args));
+  Future<Object?> run(String id, Object? args) {
+    return controller.run(id, input: args == null ? null : _args(args));
   }
 
   /// Runs a tool; see [KeyFlowController.runTool].
-  Future<void> runTool(String name, Object? args) {
-    return controller.runTool(name, args: _args(args));
+  Future<Object?> runTool(String name, Object? args) {
+    return controller.runTool(name, args == null ? null : _args(args));
   }
 
   /// Plays a script given as an object or JSON text, and says how it ended.

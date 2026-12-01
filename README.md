@@ -147,10 +147,12 @@ The same commands reach an agent three ways.
 final keys = KeyFlow.of(context);
 final tools = keys.currentTree.toToolList();   // [{name, description, parameters}]
 // ... the model calls a tool by name, with arguments ...
-await keys.runTool(toolCall.name, args: toolCall.arguments);
+final result = await keys.runTool(toolCall.name, toolCall.arguments);
 ```
 
-A command that needs values declares them; the tool's `parameters` become their JSON schema, and the values arrive checked:
+A command can take input from an agent or from code, in one of two ways. Both put the input's JSON schema in the tool's `parameters`, and a command with either and no `onRun` is for code and agents only, so it stays out of the menus, the palette and the panels.
+
+**Typed values.** Declare what it takes; the values arrive checked, and a missing, unknown or mistyped one throws an `ArgumentError` before anything runs:
 
 ```dart
 KeyCommand(
@@ -161,14 +163,26 @@ KeyCommand(
     KeyParam(name: 'list', required: false, choices: ['home', 'work']),
   ],
   onRunWithArgs: (context, args) => addItem(args.string('text'), list: args.maybeString('list')),
-  // Keys, menus and the palette give no values: keep it for code and agents.
-  hiddenFrom: const {KeySurface.menuBar, KeySurface.palette, KeySurface.helpSheet},
 )
 ```
 
-A missing, unknown or mistyped value throws an `ArgumentError` before anything runs.
+**Any JSON, with a result.** Give it an `inputSchema` (a JSON Schema object) and an `onInput`, whose return value goes back to the caller for the model to read:
 
-`toCommandList()` gives the same commands as plain data (id, label, path, keys from the top, shortcuts as shown, enabled, checked, params). `run(id, args: {...})` runs a command or opens a group; `onCommandRun` tells the app, and so its AI, what the person just did. `spots` lists what is on screen to point at (see below).
+```dart
+KeyCommand(
+  id: 'open_project',
+  label: 'Open project',
+  onRun: (context) => showProjectPicker(context),     // a person picks
+  inputSchema: {
+    'type': 'object',
+    'properties': {'name': {'type': 'string'}},
+    'required': ['name'],
+  },
+  onInput: (context, input) => openProject(input['name'] as String),
+)
+```
+
+`toCommandList()` gives the same commands as plain data (id, label, path, keys from the top, shortcuts as shown, enabled, checked, params or input schema). `run(id)` runs a command or opens a group, and `run(id, input: {...})` runs it with input; `onCommandRun` tells the app, and so its AI, what the person just did. `spots` lists what is on screen to point at (see below).
 
 **An agent in the browser** (such as Claude in Chrome). On the web, `KeyFlow(webBridge: 'keyFlow')` puts the same things on `window`, so the agent drives the app by name instead of guessing at pixels on Flutter's canvas:
 
@@ -228,7 +242,7 @@ final end = await KeyFlow.of(context).play(const KeyScript(
 | `scrollTo(at, within:)` | swipes the list `within` until `at` shows, for rows not built yet |
 | `type(text, at:, submit:)` | taps the field, types a key at a time, submits |
 | `keys('meta+k')` | shows the keys and does what they do here |
-| `run(id, args:)` | taps the command's control if one shows; with args, runs it as code |
+| `run(id, args:)` (the step) | taps the command's control if one shows; with args, runs it as code |
 | `caption(text)`, `wait(d)`, `waitFor(at)` | tell, pause, wait for something to show |
 | `together([...])` | several cursors at once |
 

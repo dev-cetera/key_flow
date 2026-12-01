@@ -371,46 +371,65 @@ class KeyFlowController extends ChangeNotifier {
   }
 
   /// Runs the command with this full id where the person is now, with
-  /// [args] for its [KeyCommand.params], or opens the group with it.
+  /// [input] for a command that takes some, or opens the group with it.
   ///
-  /// Completes when the command has finished. Throws an [ArgumentError] when
-  /// nothing here has this id or [args] do not fit, and a [StateError] when
-  /// the command cannot run now.
-  Future<void> run(String id, {Map<String, Object?> args = const {}}) async {
+  /// With [input], or for a command that only takes input, runs it through
+  /// [KeyCommand.onInput] or [KeyCommand.onRunWithArgs], checked against
+  /// [KeyCommand.params], and completes with what [KeyCommand.onInput]
+  /// returned (null otherwise); otherwise runs [KeyCommand.onRun] and
+  /// completes with null. Throws an [ArgumentError] when nothing here has
+  /// this id or [input] does not fit, and a [StateError] when the command
+  /// cannot run now or cannot take input.
+  Future<Object?> run(String id, {Map<String, Object?>? input}) async {
     final host = _requireHost();
     final item = currentTree.find(id);
     switch (item) {
       case null:
         throw ArgumentError.value(id, 'id', 'no command or group here');
       case KeyGroupEntry():
-        if (args.isNotEmpty) {
-          throw ArgumentError.value(args, 'args', '"$id" is a group');
+        if (input != null) {
+          throw ArgumentError.value(id, 'id', 'a group takes no input');
         }
         host._recorder?.ran(id, const {});
         host._openGroup(item, currentTree);
+        return null;
+      case KeyCommandEntry()
+          when input != null || (!item.enabled && item.acceptsInput):
+        if (!item.acceptsInput) {
+          throw StateError('"$id" takes no input');
+        }
+        if (!item.agentCanRun) throw StateError('"$id" cannot run now');
+        final given = input ?? const <String, Object?>{};
+        // Checked before anything changes, so a bad call changes nothing.
+        item.checkInput(given);
+        host._recorder?.ran(id, given);
+        host._closeAll();
+        host.widget.onCommandRun?.call(item);
+        return item.runWithInput(host.context, given);
       case KeyCommandEntry() when !item.enabled:
         throw StateError('"$id" cannot run now');
       case KeyCommandEntry():
-        // Checked before anything changes, so a bad call changes nothing.
-        KeyArgs.check(item.params, args);
-        host._recorder?.ran(id, args);
+        host._recorder?.ran(id, const {});
         host._closeAll();
         host.widget.onCommandRun?.call(item);
-        await item.run(host.context, args: args);
+        await item.run(host.context);
+        return null;
     }
   }
 
   /// Runs the command a model called by a name from [KeyTree.toToolList],
-  /// with the [args] it gave.
+  /// with the arguments it gave, and completes with what the command
+  /// returned (null for one that takes no input).
   ///
-  /// Throws an [ArgumentError] when no command has that name now, or [args]
-  /// do not fit it.
-  Future<void> runTool(String name, {Map<String, Object?> args = const {}}) {
+  /// Throws an [ArgumentError] when no command has that name now, or the
+  /// arguments do not fit it.
+  Future<Object?> runTool(String name, [Map<String, Object?>? arguments]) {
     final command = currentTree.commandForTool(name);
     if (command == null) {
       throw ArgumentError.value(name, 'name', 'no such tool here');
     }
-    return run(command.id, args: args);
+    final takesInput = command.acceptsInput;
+    return run(command.id, input: takesInput ? (arguments ?? const {}) : null);
   }
 
   /// Every [KeyAnchor] on screen now, on the route on top, in reading order:

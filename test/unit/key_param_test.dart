@@ -148,9 +148,21 @@ void main() {
       );
       expect(
         () => tree(
-          KeyCommand(id: 'a', label: 'A', onRun: (_) {}, onRunWithArgs: _noop),
+          KeyCommand(
+            id: 'a',
+            label: 'A',
+            onInput: (_, _) => null,
+            onRunWithArgs: _noop,
+          ),
         ),
         throwsArgumentError,
+      );
+      // A person runs onRun, code and agents run onRunWithArgs.
+      expect(
+        () => tree(
+          KeyCommand(id: 'a', label: 'A', onRun: (_) {}, onRunWithArgs: _noop),
+        ),
+        returnsNormally,
       );
       expect(
         () => tree(

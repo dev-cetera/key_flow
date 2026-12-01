@@ -25,14 +25,12 @@ void Function() openWebBridge(KeyFlowWebBridge bridge, String name) {
   api['spots'] = (() => bridge.spots().jsify()).toJS;
   api['run'] = ((JSString id, JSAny? args) {
     return _promise(() async {
-      await bridge.run(id.toDart, args.dartify());
-      return null;
+      return (await bridge.run(id.toDart, args.dartify())).jsify();
     });
   }).toJS;
   api['runTool'] = ((JSString tool, JSAny? args) {
     return _promise(() async {
-      await bridge.runTool(tool.toDart, args.dartify());
-      return null;
+      return (await bridge.runTool(tool.toDart, args.dartify())).jsify();
     });
   }).toJS;
   api['play'] = ((JSAny? script) {

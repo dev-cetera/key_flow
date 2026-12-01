@@ -279,7 +279,7 @@ void main() {
       await tester.pumpWidget(app());
       final recording = controller.startRecording();
       recording.note('Add some milk');
-      await controller.run('add', args: {'text': 'Milk'});
+      await controller.run('add', input: {'text': 'Milk'});
       await controller.runTool('save');
       controller.stopRecording();
       expect(stepsOf(recording), [

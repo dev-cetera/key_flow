@@ -689,7 +689,7 @@ final class KeyPlayer {
       stage._pressCursor(hand.cursor.id, pressed: false);
       stage._ring(hand.position, hand.cursor.color, _stamp, tap: true);
     }
-    await host.controller.run(command, args: args);
+    await host.controller.run(command, input: args.isEmpty ? null : args);
   }
 
   /// The one control of [command] on screen, if exactly one shows.

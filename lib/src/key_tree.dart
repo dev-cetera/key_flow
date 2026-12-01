@@ -115,18 +115,19 @@ final class KeyTree {
 
   /// The commands an AI model may call now, as tool definitions: one per
   /// enabled command not hidden from [KeySurface.agents], each with a `name`,
-  /// a `description` and JSON-schema `parameters` made from the command's
-  /// [KeyCommand.params].
+  /// a `description` and JSON-schema `parameters`: the command's
+  /// [KeyCommand.inputSchema] or its [KeyCommand.params] as a schema, or an
+  /// empty object when it takes no input.
   ///
   /// Hand them to the model in its provider's shape, and run the one it calls
-  /// with [KeyFlowController.runTool].
+  /// with [KeyFlowController.runTool], passing the arguments it gave.
   List<Map<String, Object?>> toToolList() {
     return [
       for (final MapEntry(key: name, value: command) in _toolNames.entries)
         {
           'name': name,
           'description': command.toolDescription,
-          'parameters': command.parametersSchema,
+          'parameters': command.inputJsonSchema ?? KeyCommandEntry.noInput,
         },
     ];
   }
@@ -137,7 +138,7 @@ final class KeyTree {
   late final Map<String, KeyCommandEntry> _toolNames = () {
     final names = <String, KeyCommandEntry>{};
     for (final command in commands) {
-      if (!command.enabled || command.isHiddenFrom(KeySurface.agents)) {
+      if (!command.agentCanRun || command.isHiddenFrom(KeySurface.agents)) {
         continue;
       }
       // Tool names allow letters, digits, "_" and "-", up to 64 characters.
@@ -270,32 +271,73 @@ final class KeyCommandEntry extends KeyItemEntry {
   @override
   String? get description => command.description;
 
-  /// Whether it can run now.
-  bool get enabled =>
-      command.enabled &&
-      (command.onRun != null || command.onRunWithArgs != null);
+  /// Whether a person can run it now: from its keys, a menu, the palette or
+  /// a linked control.
+  bool get enabled => command.enabled && command.onRun != null;
 
   /// The values it takes; see [KeyCommand.params].
   List<KeyParam> get params => command.params;
 
+  /// Whether it takes input from code or an agent; see [KeyCommand.onInput].
+  bool get acceptsInput =>
+      command.onInput != null || command.onRunWithArgs != null;
+
+  /// Whether code or an agent can run it now, with input or without.
+  bool get agentCanRun => command.enabled && (enabled || acceptsInput);
+
+  /// A command with only [KeyCommand.onInput] is for code and agents, so it is
+  /// hidden from every place a person picks from.
+  @override
+  bool isHiddenFrom(KeySurface surface) {
+    if (command.onRun == null && acceptsInput && surface != KeySurface.agents) {
+      return true;
+    }
+    return super.isHiddenFrom(surface);
+  }
+
   /// Whether a switch is on; null for a command that is not a switch.
   bool? get checked => command.checked;
 
-  /// Runs it with [args], in [fallback] when the scope that declared it is
+  /// Runs it for a person, in [fallback] when the scope that declared it is
   /// gone.
-  ///
-  /// Throws an [ArgumentError] when [args] do not fit its [params].
-  FutureOr<void> run(
-    BuildContext fallback, {
-    Map<String, Object?> args = const {},
-  }) {
-    final checked = KeyArgs.check(command.params, args);
-    final context = this.context;
-    final into = context != null && context.mounted ? context : fallback;
-    final onRunWithArgs = command.onRunWithArgs;
-    if (onRunWithArgs != null) return onRunWithArgs(into, checked);
-    return command.onRun?.call(into);
+  FutureOr<void> run(BuildContext fallback) {
+    return command.onRun?.call(_contextOr(fallback));
   }
+
+  /// Checks [input] against what it takes, before anything changes. Throws
+  /// an [ArgumentError] when it does not fit its [params].
+  void checkInput(Map<String, Object?> input) {
+    if (command.onRunWithArgs != null) KeyArgs.check(params, input);
+  }
+
+  /// Runs [KeyCommand.onInput] or [KeyCommand.onRunWithArgs] with [input],
+  /// in [fallback] when the scope that declared it is gone, and gives back
+  /// what it returned (null for [KeyCommand.onRunWithArgs]).
+  FutureOr<Object?> runWithInput(
+    BuildContext fallback,
+    Map<String, Object?> input,
+  ) async {
+    final context = _contextOr(fallback);
+    final onInput = command.onInput;
+    if (onInput != null) return onInput(context, input);
+    await command.onRunWithArgs!(context, KeyArgs.check(params, input));
+    return null;
+  }
+
+  BuildContext _contextOr(BuildContext fallback) {
+    final context = this.context;
+    return context != null && context.mounted ? context : fallback;
+  }
+
+  /// What it takes as the JSON schema of a tool's parameters: its
+  /// [KeyCommand.inputSchema], or its [params], or null when it takes none.
+  Map<String, Object?>? get inputJsonSchema {
+    if (command.inputSchema != null) return command.inputSchema;
+    return command.onRunWithArgs == null ? null : parametersSchema;
+  }
+
+  /// The parameters of a tool that takes nothing.
+  static const noInput = {'type': 'object', 'properties': <String, Object?>{}};
 
   /// Its [params] as the JSON schema of a tool's parameters.
   Map<String, Object?> get parametersSchema {
@@ -338,6 +380,7 @@ final class KeyCommandEntry extends KeyItemEntry {
       if (checked != null) 'checked': checked,
       if (params.isNotEmpty)
         'params': [for (final param in params) param.toJson()],
+      if (command.inputSchema != null) 'inputSchema': command.inputSchema,
     };
   }
 }
@@ -498,14 +541,14 @@ final _paramNamePattern = RegExp(r'^[A-Za-z0-9_]+$');
 
 void _checkCommand(KeyCommand command, String where) {
   final id = where.isEmpty ? command.id : '$where.${command.id}';
-  if (command.onRun != null && command.onRunWithArgs != null) {
+  if (command.onInput != null && command.onRunWithArgs != null) {
     throw ArgumentError.value(
       id,
       'id',
-      'give onRun or onRunWithArgs, not both',
+      'give onInput or onRunWithArgs, not both',
     );
   }
-  if (command.params.isNotEmpty && command.onRun != null) {
+  if (command.params.isNotEmpty && command.onRunWithArgs == null) {
     throw ArgumentError.value(
       id,
       'id',
