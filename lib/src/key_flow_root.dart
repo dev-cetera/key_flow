@@ -17,6 +17,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 
 import '/key_flow.dart';
+import '_key_player.dart';
+import '_key_recorder.dart';
 
 // ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
 
@@ -58,6 +60,11 @@ import '/key_flow.dart';
 /// [KeyFlowBuiltIns] changes those keys and names. Agents and an app's own AI
 /// reach the same commands through [KeyFlowController.currentTree] and
 /// [KeyFlowController.run].
+///
+/// A [KeyScript] played by [KeyFlowController.play] shows people how things
+/// are done: cursors move over the app and press its controls for real, with
+/// captions. On the web, [webBridge] lets a browser agent read the commands
+/// and play scripts.
 class KeyFlow extends StatefulWidget {
   /// The app-wide commands.
   final List<KeyNode> commands;
@@ -109,6 +116,21 @@ class KeyFlow extends StatefulWidget {
   final Widget Function(BuildContext context, KeyFlowPanel panel, Widget child)?
   panelBuilder;
 
+  /// On the web, the name of a JavaScript object key_flow puts on `window` so
+  /// a browser agent, or a person at the console, can drive the app:
+  /// `window.keyFlow.play({steps: [...]})`. See [KeyFlowWebBridge] for what
+  /// it offers. Null, the default, puts none; elsewhere than the web it does
+  /// nothing.
+  ///
+  /// Anything that runs script in the page can then run every command, so
+  /// give it only where that is wanted, such as a build for developers.
+  final String? webBridge;
+
+  /// Whether a playing script's captions show in the card key_flow draws.
+  /// False when the app shows them itself, such as in a tour bar: read
+  /// [KeyFlowController.caption], which notifies as it changes.
+  final bool showCaptions;
+
   const KeyFlow({
     super.key,
     this.commands = const [],
@@ -123,6 +145,8 @@ class KeyFlow extends StatefulWidget {
     this.shortcutsInSemanticsValue,
     this.onCommandRun,
     this.panelBuilder,
+    this.webBridge,
+    this.showCaptions = true,
   });
 
   /// The controller of the nearest [KeyFlow] above [context].
@@ -305,6 +329,11 @@ enum KeyFlowPanel {
 class KeyFlowController extends ChangeNotifier {
   _KeyFlowState? _host;
 
+  /// The [KeyAnchor]s under the [KeyFlow]; read them through [spots] and
+  /// [findSpot].
+  @internal
+  final anchors = KeyAnchorRegistry();
+
   /// Where the person is in the tree of commands.
   KeyPosition get position => _host?._matcher.position ?? KeyPosition.top;
 
@@ -341,14 +370,16 @@ class KeyFlowController extends ChangeNotifier {
         (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS);
   }
 
-  /// Runs the command with this full id where the person is now, or opens
-  /// the group with it.
+  /// Runs the command with this full id where the person is now, with
+  /// [input] for a command that takes some, or opens the group with it.
   ///
-  /// With [input], or for a command that only takes input, runs its
-  /// [KeyCommand.onInput] and completes with what that returned; otherwise
-  /// runs [KeyCommand.onRun] and completes with null. Throws an
-  /// [ArgumentError] when nothing here has this id, and a [StateError] when
-  /// the command cannot run now or cannot take input.
+  /// With [input], or for a command that only takes input, runs it through
+  /// [KeyCommand.onInput] or [KeyCommand.onRunWithArgs], checked against
+  /// [KeyCommand.params], and completes with what [KeyCommand.onInput]
+  /// returned (null otherwise); otherwise runs [KeyCommand.onRun] and
+  /// completes with null. Throws an [ArgumentError] when nothing here has
+  /// this id or [input] does not fit, and a [StateError] when the command
+  /// cannot run now or cannot take input.
   Future<Object?> run(String id, {Map<String, Object?>? input}) async {
     final host = _requireHost();
     final item = currentTree.find(id);
@@ -359,6 +390,7 @@ class KeyFlowController extends ChangeNotifier {
         if (input != null) {
           throw ArgumentError.value(id, 'id', 'a group takes no input');
         }
+        host._recorder?.ran(id, const {});
         host._openGroup(item, currentTree);
         return null;
       case KeyCommandEntry()
@@ -367,12 +399,17 @@ class KeyFlowController extends ChangeNotifier {
           throw StateError('"$id" takes no input');
         }
         if (!item.agentCanRun) throw StateError('"$id" cannot run now');
+        final given = input ?? const <String, Object?>{};
+        // Checked before anything changes, so a bad call changes nothing.
+        item.checkInput(given);
+        host._recorder?.ran(id, given);
         host._closeAll();
         host.widget.onCommandRun?.call(item);
-        return item.runWithInput(host.context, input ?? const {});
+        return item.runWithInput(host.context, given);
       case KeyCommandEntry() when !item.enabled:
         throw StateError('"$id" cannot run now');
       case KeyCommandEntry():
+        host._recorder?.ran(id, const {});
         host._closeAll();
         host.widget.onCommandRun?.call(item);
         await item.run(host.context);
@@ -384,7 +421,8 @@ class KeyFlowController extends ChangeNotifier {
   /// with the arguments it gave, and completes with what the command
   /// returned (null for one that takes no input).
   ///
-  /// Throws an [ArgumentError] when no command has that name now.
+  /// Throws an [ArgumentError] when no command has that name now, or the
+  /// arguments do not fit it.
   Future<Object?> runTool(String name, [Map<String, Object?>? arguments]) {
     final command = currentTree.commandForTool(name);
     if (command == null) {
@@ -393,6 +431,79 @@ class KeyFlowController extends ChangeNotifier {
     final takesInput = command.acceptsInput;
     return run(command.id, input: takesInput ? (arguments ?? const {}) : null);
   }
+
+  /// Every [KeyAnchor] on screen now, on the route on top, in reading order:
+  /// for an agent, what it can point at, tap or type into.
+  List<KeySpot> get spots => anchors.spots();
+
+  /// The one anchor on screen that [place] names; see [KeyPlace].
+  ///
+  /// Throws a [StateError] when none does, or when several do and [place]
+  /// does not say which.
+  KeySpot findSpot(String place) => anchors.find(place);
+
+  /// Plays [script]: its cursors move over the app and press, drag and type
+  /// for real, with its captions, while people watch.
+  ///
+  /// [personPress] says what a press of the person's own does meanwhile;
+  /// Escape and [stopPlaying] stop it too. Completes with how it ended.
+  /// Throws a [StateError] when a script is already playing, and rethrows a
+  /// step's failure (an anchor not on screen, a command that cannot run)
+  /// after taking the cursors away.
+  Future<KeyPlayEnd> play(
+    KeyScript script, {
+    KeyPersonPress personPress = KeyPersonPress.stops,
+  }) {
+    final host = _requireHost();
+    final playing = host._player.play(script, personPress: personPress);
+    _changed();
+    return playing.whenComplete(_changed);
+  }
+
+  /// The caption a playing script shows now, or null when there is none.
+  /// This controller notifies when it changes.
+  String? get caption => _host?._stage.caption;
+
+  /// Whether a script is playing.
+  bool get isPlaying => _host?._player.isPlaying ?? false;
+
+  /// Stops the script playing, if any.
+  void stopPlaying() => _host?._player.stop();
+
+  /// Starts writing down what happens in the app as steps of a script to
+  /// play back later: presses on [KeyAnchor]s (taps, holds, drags), the keys
+  /// key_flow handles, text typed into fields (Enter as a submit), commands
+  /// run from code, agents, menus and panels, and the steps of scripts
+  /// played meanwhile, as they are. Add captions with [KeyRecording.note].
+  ///
+  /// What no step can replay, such as a press inside no anchor, is listed in
+  /// [KeyRecording.misses] rather than left out unsaid. A badge shows while
+  /// it records. Throws a [StateError] when a recording is running already.
+  KeyRecording startRecording() {
+    final host = _requireHost();
+    if (host._recorder != null) {
+      throw StateError('A recording is running already');
+    }
+    final recording = KeyRecording();
+    host._recorder = KeyRecorder(host: host, recording: recording)..start();
+    host._stage.showRecording(true);
+    _changed();
+    return recording;
+  }
+
+  /// Stops the recording running and returns it, ended. Throws a
+  /// [StateError] when none is running.
+  KeyRecording stopRecording() {
+    final host = _requireHost();
+    final recorder = host._recorder;
+    if (recorder == null) throw StateError('No recording is running');
+    host._stopRecorder();
+    _changed();
+    return recorder.recording;
+  }
+
+  /// The recording running, if any.
+  KeyRecording? get recording => _host?._recorder?.recording;
 
   /// A callback that runs the command with this full id among those in force
   /// at [context], or null when it cannot run now: an `onPressed` that greys
@@ -494,8 +605,14 @@ class _KeyFlowData extends InheritedWidget {
 
 // ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
 
-class _KeyFlowState extends State<KeyFlow> {
+class _KeyFlowState extends State<KeyFlow>
+    implements KeyPlayerHost, KeyRecorderHost {
   late KeyFlowController _controller;
+  final _stage = KeyStage();
+  String? _shownCaption;
+  late final _player = KeyPlayer(host: this, stage: _stage);
+  KeyRecorder? _recorder;
+  VoidCallback? _closeWebBridge;
   bool _ownsController = false;
 
   final _matcher = KeyMatcher();
@@ -519,9 +636,26 @@ class _KeyFlowState extends State<KeyFlow> {
     super.initState();
     _overrides = Map.of(widget.keyOverrides);
     _attach(widget.controller);
+    _stage.addListener(_tellCaptionChanged);
     FocusManager.instance.addListener(_keepFocusReachable);
     _keepFocusReachable();
     if (kDebugMode) _noteMacAccessibility();
+    _openWebBridge();
+  }
+
+  void _tellCaptionChanged() {
+    if (_stage.caption == _shownCaption) return;
+    _shownCaption = _stage.caption;
+    _controller._changed();
+  }
+
+  void _openWebBridge() {
+    _closeWebBridge?.call();
+    _closeWebBridge = null;
+    final name = widget.webBridge;
+    if (name != null) {
+      _closeWebBridge = KeyFlowWebBridge.open(_controller, name: name);
+    }
   }
 
   static var _notedMacAccessibility = false;
@@ -559,6 +693,10 @@ class _KeyFlowState extends State<KeyFlow> {
     if (!mapEquals(widget.keyOverrides, oldWidget.keyOverrides)) {
       _overrides = Map.of(widget.keyOverrides);
     }
+    if (widget.webBridge != oldWidget.webBridge ||
+        !identical(widget.controller, oldWidget.controller)) {
+      _openWebBridge();
+    }
   }
 
   void _attach(KeyFlowController? given) {
@@ -571,7 +709,29 @@ class _KeyFlowState extends State<KeyFlow> {
     _controller._host = this;
   }
 
+  @override
+  KeyFlowController get controller => _controller;
+
+  @override
+  bool get isPlaying => _player.isPlaying;
+
+  @override
+  bool get isPanelShowing => _panel != KeyFlowPanel.none;
+
+  @override
+  void played(KeyStep step, String defaultCursor, List<KeyCursor> cursors) {
+    _recorder?.played(step, defaultCursor, cursors);
+  }
+
+  void _stopRecorder() {
+    _recorder?.stop();
+    _recorder = null;
+    _stage.showRecording(false);
+  }
+
   void _detach() {
+    _player.stop();
+    _stopRecorder();
     if (identical(_controller._host, this)) _controller._host = null;
     if (_ownsController) _controller.dispose();
   }
@@ -580,7 +740,9 @@ class _KeyFlowState extends State<KeyFlow> {
   void dispose() {
     FocusManager.instance.removeListener(_keepFocusReachable);
     _timer?.cancel();
+    _closeWebBridge?.call();
     _detach();
+    _stage.dispose();
     _rootNode.dispose();
     _panelNode.dispose();
     super.dispose();
@@ -675,13 +837,26 @@ class _KeyFlowState extends State<KeyFlow> {
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final stroke = KeyStroke.fromEvent(event);
+    if (_player.isPlaying && stroke.isBare(LogicalKeyboardKey.escape)) {
+      _player.stop();
+      return KeyEventResult.handled;
+    }
+    return _onStroke(stroke, isRepeat: event is KeyRepeatEvent);
+  }
+
+  @override
+  bool pressStroke(KeyStroke stroke) {
+    return _onStroke(stroke, isRepeat: false) == KeyEventResult.handled;
+  }
+
+  KeyEventResult _onStroke(KeyStroke stroke, {required bool isRepeat}) {
     // The palette, the help sheet and jump mode read their own keys.
     if (_panel == KeyFlowPanel.palette ||
         _panel == KeyFlowPanel.help ||
         _panel == KeyFlowPanel.jump) {
       return KeyEventResult.ignored;
     }
-    final stroke = KeyStroke.fromEvent(event);
     if (stroke.isModifier) return KeyEventResult.ignored;
     final wasOpen = _matcher.position.isOpen;
     final tree = wasOpen
@@ -690,9 +865,15 @@ class _KeyFlowState extends State<KeyFlow> {
     final match = _matcher.handle(
       stroke,
       tree,
-      isRepeat: event is KeyRepeatEvent,
+      isRepeat: isRepeat,
       inTextField: _isTyping(),
     );
+    if (match is! KeyMatchIgnored) {
+      _recorder?.stroke(
+        stroke,
+        done: match is KeyMatchRun || match is KeyMatchClosed,
+      );
+    }
     switch (match) {
       case KeyMatchIgnored():
         return KeyEventResult.ignored;
@@ -792,6 +973,7 @@ class _KeyFlowState extends State<KeyFlow> {
     // Give the focus back first, so a command that moves the focus wins.
     _closeAll();
     if (!command.enabled) return;
+    _recorder?.ran(command.id, const {});
     widget.onCommandRun?.call(command);
     Future<void>.sync(() => command.run(context)).catchError((
       Object error,
@@ -900,6 +1082,12 @@ class _KeyFlowState extends State<KeyFlow> {
             ),
             if (_panel != KeyFlowPanel.none)
               Positioned.fill(child: _buildPanel(context)),
+            Positioned.fill(
+              child: KeyStageLayer(
+                stage: _stage,
+                showCaption: widget.showCaptions,
+              ),
+            ),
           ],
         ),
       ),
@@ -1030,6 +1218,9 @@ class KeyFlowStrings {
   /// After a command that cannot run now.
   final String unavailable;
 
+  /// The badge showing while a recording runs.
+  final String recording;
+
   const KeyFlowStrings({
     this.searchHint = 'Search commands',
     this.noMatches = 'No commands match',
@@ -1039,5 +1230,6 @@ class KeyFlowStrings {
     this.jumpFooter =
         'Type the letters on a control to press it · Esc to cancel',
     this.unavailable = 'not available now',
+    this.recording = 'Recording',
   });
 }

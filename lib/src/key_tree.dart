@@ -116,7 +116,8 @@ final class KeyTree {
   /// The commands an AI model may call now, as tool definitions: one per
   /// enabled command not hidden from [KeySurface.agents], each with a `name`,
   /// a `description` and JSON-schema `parameters`: the command's
-  /// [KeyCommand.inputSchema], or an empty object when it takes no input.
+  /// [KeyCommand.inputSchema] or its [KeyCommand.params] as a schema, or an
+  /// empty object when it takes no input.
   ///
   /// Hand them to the model in its provider's shape, and run the one it calls
   /// with [KeyFlowController.runTool], passing the arguments it gave.
@@ -126,9 +127,7 @@ final class KeyTree {
         {
           'name': name,
           'description': command.toolDescription,
-          'parameters':
-              command.command.inputSchema ??
-              const {'type': 'object', 'properties': <String, Object?>{}},
+          'parameters': command.inputJsonSchema ?? KeyCommandEntry.noInput,
         },
     ];
   }
@@ -276,8 +275,12 @@ final class KeyCommandEntry extends KeyItemEntry {
   /// a linked control.
   bool get enabled => command.enabled && command.onRun != null;
 
+  /// The values it takes; see [KeyCommand.params].
+  List<KeyParam> get params => command.params;
+
   /// Whether it takes input from code or an agent; see [KeyCommand.onInput].
-  bool get acceptsInput => command.onInput != null;
+  bool get acceptsInput =>
+      command.onInput != null || command.onRunWithArgs != null;
 
   /// Whether code or an agent can run it now, with input or without.
   bool get agentCanRun => command.enabled && (enabled || acceptsInput);
@@ -295,25 +298,60 @@ final class KeyCommandEntry extends KeyItemEntry {
   /// Whether a switch is on; null for a command that is not a switch.
   bool? get checked => command.checked;
 
-  /// Runs it, in [fallback] when the scope that declared it is gone.
+  /// Runs it for a person, in [fallback] when the scope that declared it is
+  /// gone.
   FutureOr<void> run(BuildContext fallback) {
-    final context = this.context;
-    return command.onRun?.call(
-      context != null && context.mounted ? context : fallback,
-    );
+    return command.onRun?.call(_contextOr(fallback));
   }
 
-  /// Runs [KeyCommand.onInput] with [input], in [fallback] when the scope
-  /// that declared it is gone, and gives back what it returned.
+  /// Checks [input] against what it takes, before anything changes. Throws
+  /// an [ArgumentError] when it does not fit its [params].
+  void checkInput(Map<String, Object?> input) {
+    if (command.onRunWithArgs != null) KeyArgs.check(params, input);
+  }
+
+  /// Runs [KeyCommand.onInput] or [KeyCommand.onRunWithArgs] with [input],
+  /// in [fallback] when the scope that declared it is gone, and gives back
+  /// what it returned (null for [KeyCommand.onRunWithArgs]).
   FutureOr<Object?> runWithInput(
     BuildContext fallback,
     Map<String, Object?> input,
-  ) {
+  ) async {
+    final context = _contextOr(fallback);
+    final onInput = command.onInput;
+    if (onInput != null) return onInput(context, input);
+    await command.onRunWithArgs!(context, KeyArgs.check(params, input));
+    return null;
+  }
+
+  BuildContext _contextOr(BuildContext fallback) {
     final context = this.context;
-    return command.onInput?.call(
-      context != null && context.mounted ? context : fallback,
-      input,
-    );
+    return context != null && context.mounted ? context : fallback;
+  }
+
+  /// What it takes as the JSON schema of a tool's parameters: its
+  /// [KeyCommand.inputSchema], or its [params], or null when it takes none.
+  Map<String, Object?>? get inputJsonSchema {
+    if (command.inputSchema != null) return command.inputSchema;
+    return command.onRunWithArgs == null ? null : parametersSchema;
+  }
+
+  /// The parameters of a tool that takes nothing.
+  static const noInput = {'type': 'object', 'properties': <String, Object?>{}};
+
+  /// Its [params] as the JSON schema of a tool's parameters.
+  Map<String, Object?> get parametersSchema {
+    return {
+      'type': 'object',
+      'properties': {
+        for (final param in params) param.name: param.toJsonSchema(),
+      },
+      if (params.any((param) => param.required))
+        'required': [
+          for (final param in params)
+            if (param.required) param.name,
+        ],
+    };
   }
 
   /// How [KeyTree.toToolList] describes it to a model.
@@ -340,6 +378,8 @@ final class KeyCommandEntry extends KeyItemEntry {
       'shortcuts': [for (final binding in full) binding.describe()],
       'enabled': enabled,
       if (checked != null) 'checked': checked,
+      if (params.isNotEmpty)
+        'params': [for (final param in params) param.toJson()],
       if (command.inputSchema != null) 'inputSchema': command.inputSchema,
     };
   }
@@ -497,6 +537,46 @@ void _checkId(String id, String where) {
   }
 }
 
+final _paramNamePattern = RegExp(r'^[A-Za-z0-9_]+$');
+
+void _checkCommand(KeyCommand command, String where) {
+  final id = where.isEmpty ? command.id : '$where.${command.id}';
+  if (command.onInput != null && command.onRunWithArgs != null) {
+    throw ArgumentError.value(
+      id,
+      'id',
+      'give onInput or onRunWithArgs, not both',
+    );
+  }
+  if (command.params.isNotEmpty && command.onRunWithArgs == null) {
+    throw ArgumentError.value(
+      id,
+      'id',
+      'a command with params runs through onRunWithArgs',
+    );
+  }
+  final names = <String>{};
+  for (final param in command.params) {
+    if (!_paramNamePattern.hasMatch(param.name)) {
+      throw ArgumentError.value(
+        param.name,
+        'params',
+        'of "$id": use letters, digits and "_" only',
+      );
+    }
+    if (!names.add(param.name)) {
+      throw ArgumentError.value(param.name, 'params', 'of "$id": given twice');
+    }
+    if (param.choices.isNotEmpty && param.type != KeyParamType.string) {
+      throw ArgumentError.value(
+        param.name,
+        'params',
+        'of "$id": only a string param takes choices',
+      );
+    }
+  }
+}
+
 List<KeyBinding> _parseKeys(List<String> keys, String id) {
   return [
     for (final spec in keys)
@@ -531,6 +611,7 @@ final class _GroupDraft {
         items.add(_DividerDraft(layer));
       case KeyCommand():
         _checkId(node.id, where);
+        _checkCommand(node, where);
         _put(node.id, _CommandDraft(node, layer, context));
       case KeyGroup():
         _checkId(node.id, where);

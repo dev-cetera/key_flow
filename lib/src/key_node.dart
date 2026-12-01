@@ -77,6 +77,18 @@ final class KeyCommand extends KeyNode {
   /// or a linked control. Given the context of the scope that declared it.
   final FutureOr<void> Function(BuildContext context)? onRun;
 
+  /// The values it takes when code or an agent runs it, as typed [KeyParam]s.
+  /// [KeyTree.toToolList] gives them to models as the tool's parameters, and
+  /// they are checked before [onRunWithArgs] runs. Use [inputSchema] with
+  /// [onInput] instead to take any JSON and give a result back.
+  final List<KeyParam> params;
+
+  /// What it does, for a command with [params]: given the context of the
+  /// scope that declared it and the values it was run with, checked against
+  /// [params]. Needs [params]; not with [onInput].
+  final FutureOr<void> Function(BuildContext context, KeyArgs args)?
+  onRunWithArgs;
+
   /// What the command takes when code or an agent runs it, as a JSON Schema
   /// object: `{'type': 'object', 'properties': {...}, 'required': [...]}`.
   /// [KeyTree.toToolList] hands it to the model as the tool's parameters.
@@ -90,8 +102,9 @@ final class KeyCommand extends KeyNode {
   /// it returns is handed back to the caller, so an agent can read the
   /// result.
   ///
-  /// A command with [onInput] and no [onRun] is for code and agents only: it
-  /// is left out of the menu bar, the palette and the panels.
+  /// A command with [onInput] or [onRunWithArgs] and no [onRun] is for code
+  /// and agents only: it is left out of the menu bar, the palette and the
+  /// panels.
   final FutureOr<Object?> Function(
     BuildContext context,
     Map<String, Object?> input,
@@ -114,6 +127,8 @@ final class KeyCommand extends KeyNode {
     this.description,
     this.keys = const [],
     this.onRun,
+    this.params = const [],
+    this.onRunWithArgs,
     this.inputSchema,
     this.onInput,
     this.enabled = true,
