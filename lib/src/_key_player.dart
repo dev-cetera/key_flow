@@ -477,8 +477,9 @@ final class KeyPlayer {
   }
 
   /// The spot [at] names once it stays put from one frame to the next, as
-  /// a person waits for a sheet to slide up or a page to slide in. Something
-  /// that never stops moving is taken where it is after [_settleLimit].
+  /// a person waits for a sheet to slide up or a page to slide in. Throws a
+  /// [StateError] when it never stops moving within [_settleLimit] frames, as
+  /// a press on something still moving would miss.
   Future<KeySpot> _settled(String at) async {
     var spot = host.controller.findSpot(at);
     for (var i = 0; i < _settleLimit; i++) {
@@ -487,7 +488,10 @@ final class KeyPlayer {
       if (next.rect == spot.rect) return next;
       spot = next;
     }
-    return spot;
+    throw StateError(
+      '"$at" never stopped moving in $_settleLimit frames, so a press there '
+      'would miss',
+    );
   }
 
   static const _settleLimit = 90;
@@ -874,7 +878,15 @@ final class KeyPlayer {
 class KeyStageLayer extends StatefulWidget {
   final KeyStage stage;
 
-  const KeyStageLayer({super.key, required this.stage});
+  /// Whether to draw the caption card. False when the app shows
+  /// [KeyStage.caption] itself.
+  final bool showCaption;
+
+  const KeyStageLayer({
+    super.key,
+    required this.stage,
+    this.showCaption = true,
+  });
 
   @override
   State<KeyStageLayer> createState() => _KeyStageLayerState();
@@ -926,7 +938,7 @@ class _KeyStageLayerState extends State<KeyStageLayer>
     final style = KeyFlowStyle.of(context);
     final now = SchedulerBinding.instance.currentFrameTimeStamp;
     final keys = stage.keys;
-    final caption = stage.caption;
+    final caption = widget.showCaption ? stage.caption : null;
     final bottom = MediaQuery.maybePaddingOf(context)?.bottom ?? 0;
     return IgnorePointer(
       child: ExcludeSemantics(

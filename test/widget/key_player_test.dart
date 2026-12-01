@@ -36,10 +36,11 @@ void main() {
   });
   tearDown(resetHardwareKeyboard);
 
-  Widget app({Widget? body}) {
+  Widget app({Widget? body, bool showCaptions = true}) {
     return MaterialApp(
       builder: (context, child) => KeyFlow(
         controller: controller,
+        showCaptions: showCaptions,
         commands: [
           KeyCommand(
             id: 'save',
@@ -511,6 +512,37 @@ void main() {
       expect(find.text('Two people at once'), findsNothing);
     });
 
+    testWidgets('a target that never stops moving fails the script', (
+      tester,
+    ) async {
+      await tester.pumpWidget(app(body: const _Drifting()));
+      await expectPlayFails(
+        tester,
+        controller,
+        script([const KeyStep.tap('drift')]),
+        isStateError,
+      );
+    });
+
+    testWidgets('with showCaptions off, the caption is on the controller', (
+      tester,
+    ) async {
+      await tester.pumpWidget(app(showCaptions: false));
+      final seen = <String?>[];
+      controller.addListener(() => seen.add(controller.caption));
+      await playAll(
+        tester,
+        controller,
+        script([const KeyStep.caption('Hello'), const KeyStep.point('pad')]),
+        meanwhile: () async {
+          expect(find.text('Hello'), findsNothing);
+        },
+        meanwhileAtFrame: 30,
+      );
+      expect(seen, contains('Hello'));
+      expect(controller.caption, isNull);
+    });
+
     testWidgets('one cursor twice in a together step fails', (tester) async {
       await tester.pumpWidget(app());
       await expectPlayFails(
@@ -613,4 +645,41 @@ void main() {
       );
     });
   });
+}
+
+/// A target that drifts sideways forever.
+class _Drifting extends StatefulWidget {
+  const _Drifting();
+
+  @override
+  State<_Drifting> createState() => _DriftingState();
+}
+
+class _DriftingState extends State<_Drifting>
+    with SingleTickerProviderStateMixin {
+  late final _drift = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 2),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _drift.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _drift,
+      builder: (context, child) => Padding(
+        padding: EdgeInsets.only(left: 20 + 100 * _drift.value),
+        child: child,
+      ),
+      child: const KeyAnchor(
+        id: 'drift',
+        child: SizedBox(width: 60, height: 40),
+      ),
+    );
+  }
 }

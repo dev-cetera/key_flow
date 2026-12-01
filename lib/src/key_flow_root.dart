@@ -126,6 +126,11 @@ class KeyFlow extends StatefulWidget {
   /// give it only where that is wanted, such as a build for developers.
   final String? webBridge;
 
+  /// Whether a playing script's captions show in the card key_flow draws.
+  /// False when the app shows them itself, such as in a tour bar: read
+  /// [KeyFlowController.caption], which notifies as it changes.
+  final bool showCaptions;
+
   const KeyFlow({
     super.key,
     this.commands = const [],
@@ -141,6 +146,7 @@ class KeyFlow extends StatefulWidget {
     this.onCommandRun,
     this.panelBuilder,
     this.webBridge,
+    this.showCaptions = true,
   });
 
   /// The controller of the nearest [KeyFlow] above [context].
@@ -435,6 +441,10 @@ class KeyFlowController extends ChangeNotifier {
     return playing.whenComplete(_changed);
   }
 
+  /// The caption a playing script shows now, or null when there is none.
+  /// This controller notifies when it changes.
+  String? get caption => _host?._stage.caption;
+
   /// Whether a script is playing.
   bool get isPlaying => _host?._player.isPlaying ?? false;
 
@@ -580,6 +590,7 @@ class _KeyFlowState extends State<KeyFlow>
     implements KeyPlayerHost, KeyRecorderHost {
   late KeyFlowController _controller;
   final _stage = KeyStage();
+  String? _shownCaption;
   late final _player = KeyPlayer(host: this, stage: _stage);
   KeyRecorder? _recorder;
   VoidCallback? _closeWebBridge;
@@ -606,10 +617,17 @@ class _KeyFlowState extends State<KeyFlow>
     super.initState();
     _overrides = Map.of(widget.keyOverrides);
     _attach(widget.controller);
+    _stage.addListener(_tellCaptionChanged);
     FocusManager.instance.addListener(_keepFocusReachable);
     _keepFocusReachable();
     if (kDebugMode) _noteMacAccessibility();
     _openWebBridge();
+  }
+
+  void _tellCaptionChanged() {
+    if (_stage.caption == _shownCaption) return;
+    _shownCaption = _stage.caption;
+    _controller._changed();
   }
 
   void _openWebBridge() {
@@ -1045,7 +1063,12 @@ class _KeyFlowState extends State<KeyFlow>
             ),
             if (_panel != KeyFlowPanel.none)
               Positioned.fill(child: _buildPanel(context)),
-            Positioned.fill(child: KeyStageLayer(stage: _stage)),
+            Positioned.fill(
+              child: KeyStageLayer(
+                stage: _stage,
+                showCaption: widget.showCaptions,
+              ),
+            ),
           ],
         ),
       ),

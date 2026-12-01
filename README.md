@@ -232,7 +232,9 @@ final end = await KeyFlow.of(context).play(const KeyScript(
 | `caption(text)`, `wait(d)`, `waitFor(at)` | tell, pause, wait for something to show |
 | `together([...])` | several cursors at once |
 
-Steps name what they act on by **anchor**. `KeyTarget` and `KeyHint` are anchors already, named by their command's id; wrap anything else in `KeyAnchor(id: 'new-item', child: ...)`. When an id shows more than once, name an anchor around it (`row-3/tick`) or count in reading order (`tick[2]`); an id that matches several things, or none, fails with a list of what is on screen. A press on something covered fails rather than pressing what covers it.
+Steps name what they act on by **anchor**. `KeyTarget` and `KeyHint` are anchors already, named by their command's id; wrap anything else in `KeyAnchor(id: 'new-item', child: ...)`. When an id shows more than once, name an anchor around it (`row-3/tick`) or count in reading order (`tick[2]`); an id that matches several things, or none, fails with a list of what is on screen. A press on something covered fails rather than pressing what covers it, and so does a target that never stops moving.
+
+Captions show in a card key_flow draws. To show them in your own widget (a tour bar), pass `KeyFlow(showCaptions: false)` and read `controller.caption`, which notifies as it changes.
 
 Escape, `stopPlaying()` or a press of the person's own stops a script (`personPress: KeyPersonPress.ignored` keeps it playing, for recording); `play` then completes with `KeyPlayEnd.stopped`. Scripts also read and write JSON (`KeyScript.fromJson`, `toJson`), which is what the browser bridge takes. `speed: 2` plays twice as fast.
 
