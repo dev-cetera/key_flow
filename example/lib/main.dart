@@ -34,6 +34,7 @@
 
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:key_flow/key_flow.dart';
 
@@ -74,9 +75,20 @@ class _ExampleAppState extends State<ExampleApp> {
   var _status = 'Press ⌘K to search, ? for every shortcut.';
   KeyScript? _recorded;
 
+  /// What the Help commands were built from: a script played or a
+  /// recording started from elsewhere (an agent through the bridge, the
+  /// phone demo) changes it without going through this state.
+  ({bool playing, bool recording})? _builtFor;
+
+  void _rebuildIfPlayingOrRecordingChanged() {
+    final now = (playing: _keys.isPlaying, recording: _keys.recording != null);
+    if (now != _builtFor) setState(() => _builtFor = now);
+  }
+
   @override
   void initState() {
     super.initState();
+    _keys.addListener(_rebuildIfPlayingOrRecordingChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       switch (_startPanel) {
         case 'palette':
@@ -97,6 +109,7 @@ class _ExampleAppState extends State<ExampleApp> {
 
   @override
   void dispose() {
+    _keys.removeListener(_rebuildIfPlayingOrRecordingChanged);
     _keys.dispose();
     _notes.dispose();
     super.dispose();
@@ -393,6 +406,7 @@ class _ExampleAppState extends State<ExampleApp> {
 
   @override
   Widget build(BuildContext context) {
+    _builtFor = (playing: _keys.isPlaying, recording: _keys.recording != null);
     return MaterialApp(
       title: 'key_flow example',
       navigatorKey: _navigator,
@@ -407,6 +421,10 @@ class _ExampleAppState extends State<ExampleApp> {
         commands: _appCommands,
         // A demo: any script in the page may drive it.
         webBridge: 'keyFlow',
+        // On desktop, in debug builds, an agent with a shell may drive it:
+        // ~/.key_flow/bridges/key_flow_example.json says where (inside the
+        // app's container on macOS, since the example is sandboxed).
+        localBridge: kDebugMode ? 'key_flow_example' : null,
         keyOverrides: _vimKeys
             ? const {
                 'next': ['j', 'down'],
