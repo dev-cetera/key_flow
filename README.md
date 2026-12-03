@@ -196,9 +196,23 @@ await keyFlow.play({steps: [{do: 'tap', at: 'add'}]})   // 'finished' or 'stoppe
 
 A failure rejects with an `Error` saying what went wrong. Any script in the page can then run every command, so turn it on only where that is wanted, such as a build for developers.
 
+**An agent with a shell** (such as Claude Code), driving a desktop app. `KeyFlow(localBridge: 'my_app')` serves the same calls over HTTP on 127.0.0.1, plus what an agent outside the window needs to see it: `screen` (everything on screen from the accessibility tree: text, buttons, fields and their text, states such as checked or disabled, and where each is) and `screenshot` (a PNG of the app). It writes `~/.key_flow/bridges/my_app.json` with the address and a token, and removes it when the `KeyFlow` goes. key_flow's `tool/key_flow_bridge.sh` (copy it into your project) reads the file and makes the call:
+
+```sh
+tool/key_flow_bridge.sh my_app help                       # every call, as text
+tool/key_flow_bridge.sh my_app screen                     # what is on screen
+tool/key_flow_bridge.sh my_app run '{"id": "file.new"}'
+tool/key_flow_bridge.sh my_app play '{"script": {"steps": [{"do": "tap", "at": "add"}]}}'
+tool/key_flow_bridge.sh my_app screenshot /tmp/my_app.png
+```
+
+Underneath, each call is `POST <url>/<call>` with `Authorization: Bearer <token>` and its arguments as a JSON object. The answer is `{"result": ...}`, or `{"error": "..."}` with 400 (a bad call, or one that cannot run now), 401, 403, 404 or 405. Only the user who runs the app can read the file (600, in a 700 folder), and requests must come to `127.0.0.1` or `localhost` with the token, so a web page cannot reach it. Still, anything that reads the file can run every command: turn it on only in builds for developers, such as `localBridge: kDebugMode ? 'my_app' : null`. A sandboxed macOS app also needs `com.apple.security.network.server` in its entitlements, and writes the file inside its container (`~/Library/Containers/<bundle id>/Data/.key_flow/bridges/`); give the script that path, or set `localBridgeDirectory`. An app that crashed leaves its file behind; the script says so instead of failing to connect.
+
+On macOS, add the accessibility notice below: the bridge reads the screen through semantics, and waits for macOS to turn them on before holding them on itself, since Flutter's macOS engine loses track of its accessibility tree (and can crash) when the app turns semantics on first.
+
 **An agent driving the app from outside** (through accessibility and the keyboard, such as apprentice). Every linked control and panel line is a named button. On macOS its value is its shortcut, since macOS drops the accessibility hint, so an agent reads `button "Run" value="⌘R"` and can press the key. The palette and the shortcut sheet are readable text, and native menus show each shortcut.
 
-On macOS, Flutter shows its controls to accessibility clients other than VoiceOver only once the window says a screen reader started. Add this to `macos/Runner/MainFlutterWindow.swift`, after `RegisterGeneratedPlugins` (key_flow reminds you in debug builds):
+On macOS, Flutter shows its controls to accessibility clients other than VoiceOver only once the window says a screen reader started. Add this to `macos/Runner/MainFlutterWindow.swift`, after `RegisterGeneratedPlugins` (key_flow reminds you in debug builds when it is missing):
 
 ```swift
 DispatchQueue.main.async {
@@ -285,6 +299,18 @@ final root = view.owner!.semanticsOwner!.rootSemanticsNode!;
 expect(findAccessibilityIssues(root), isEmpty);   // unnamed, or no keyboard way in
 handle.dispose();
 ```
+
+## Upgrading from 0.5
+
+0.6 adds the local bridge for desktop apps; the web bridge's class covers both.
+
+| 0.5 | 0.6 |
+|---|---|
+| `KeyFlowWebBridge(controller)` | `KeyFlowBridge(controller)` |
+| `KeyFlowWebBridge.open(controller, name: …)` | `KeyFlowBridge.openOnWeb(controller, name: …)` |
+| `bridge.help(name)` | `bridge.webHelp(name)`; `bridge.localHelp(url)` for the local bridge |
+
+`KeyFlow(webBridge:)` is unchanged.
 
 ## Upgrading from 0.2
 

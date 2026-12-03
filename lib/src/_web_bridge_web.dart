@@ -14,12 +14,12 @@
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 
-import 'key_flow_web_bridge.dart';
+import 'key_flow_bridge.dart';
 
 /// Puts [bridge] on `window` as [name]; returns what takes it off again.
-void Function() openWebBridge(KeyFlowWebBridge bridge, String name) {
+void Function() openWebBridge(KeyFlowBridge bridge, String name) {
   final api = JSObject();
-  api['help'] = (() => bridge.help(name).toJS).toJS;
+  api['help'] = (() => bridge.webHelp(name).toJS).toJS;
   api['commands'] = (() => bridge.commands().jsify()).toJS;
   api['tools'] = (() => bridge.tools().jsify()).toJS;
   api['spots'] = (() => bridge.spots().jsify()).toJS;

@@ -11,10 +11,10 @@
 // ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓
 //.title~
 
-import 'key_flow_web_bridge.dart';
+import 'key_flow_bridge.dart';
 
 /// Away from the web there is no `window`: [KeyFlow.webBridge] puts nothing
 /// anywhere, by design.
-void Function() openWebBridge(KeyFlowWebBridge bridge, String name) {
+void Function() openWebBridge(KeyFlowBridge bridge, String name) {
   return () {};
 }

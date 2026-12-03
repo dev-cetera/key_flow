@@ -12,13 +12,16 @@
 //.title~
 
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
 import '/key_flow.dart';
 import '_key_player.dart';
 import '_key_recorder.dart';
+import '_platform_semantics.dart';
 
 // ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
 
@@ -63,8 +66,9 @@ import '_key_recorder.dart';
 ///
 /// A [KeyScript] played by [KeyFlowController.play] shows people how things
 /// are done: cursors move over the app and press its controls for real, with
-/// captions. On the web, [webBridge] lets a browser agent read the commands
-/// and play scripts.
+/// captions. A bridge lets an agent outside the app read the commands, the
+/// anchors and the screen, run commands and play scripts: [webBridge] on the
+/// web, [localBridge] on desktop and mobile.
 class KeyFlow extends StatefulWidget {
   /// The app-wide commands.
   final List<KeyNode> commands;
@@ -118,13 +122,35 @@ class KeyFlow extends StatefulWidget {
 
   /// On the web, the name of a JavaScript object key_flow puts on `window` so
   /// a browser agent, or a person at the console, can drive the app:
-  /// `window.keyFlow.play({steps: [...]})`. See [KeyFlowWebBridge] for what
+  /// `window.keyFlow.play({steps: [...]})`. See [KeyFlowBridge] for what
   /// it offers. Null, the default, puts none; elsewhere than the web it does
   /// nothing.
   ///
   /// Anything that runs script in the page can then run every command, so
   /// give it only where that is wanted, such as a build for developers.
   final String? webBridge;
+
+  /// Where dart:io is (desktop, mobile), the name of a bridge key_flow serves
+  /// over HTTP on 127.0.0.1, so an agent with a shell (such as Claude Code)
+  /// can drive the app: `POST <url>/spots`, `POST <url>/run {"id": "add"}`.
+  /// See [KeyFlowBridge] for what it offers; `POST <url>/help` lists it.
+  ///
+  /// It writes `<localBridgeDirectory>/<name>.json` with the address, a
+  /// random token every call must send (`Authorization: Bearer <token>`)
+  /// and the app's pid; only the user can read the file, and it goes when
+  /// the bridge closes. It keeps semantics on, so `screen` can read what is
+  /// shown. Null, the default, serves none; on the web it does nothing.
+  ///
+  /// Anything running as the user can read the file and then run every
+  /// command, so give it only where that is wanted, such as debug builds or
+  /// a build for developers. A sandboxed macOS app needs the
+  /// `com.apple.security.network.server` entitlement, and its home folder
+  /// is its container.
+  final String? localBridge;
+
+  /// The folder for [localBridge]'s file. Null, the default, is
+  /// `~/.key_flow/bridges`.
+  final String? localBridgeDirectory;
 
   /// Whether a playing script's captions show in the card key_flow draws.
   /// False when the app shows them itself, such as in a tour bar: read
@@ -146,6 +172,8 @@ class KeyFlow extends StatefulWidget {
     this.onCommandRun,
     this.panelBuilder,
     this.webBridge,
+    this.localBridge,
+    this.localBridgeDirectory,
     this.showCaptions = true,
   });
 
@@ -432,6 +460,11 @@ class KeyFlowController extends ChangeNotifier {
     return run(command.id, input: takesInput ? (arguments ?? const {}) : null);
   }
 
+  /// The app under the [KeyFlow] as a PNG, at its window's pixel ratio, with
+  /// key_flow's own panels and cursors as they show. Throws a [StateError]
+  /// when the [KeyFlow] is not on screen.
+  Future<Uint8List> screenshot() => _requireHost()._screenshot();
+
   /// Every [KeyAnchor] on screen now, on the route on top, in reading order:
   /// for an agent, what it can point at, tap or type into.
   List<KeySpot> get spots => anchors.spots();
@@ -613,6 +646,8 @@ class _KeyFlowState extends State<KeyFlow>
   late final _player = KeyPlayer(host: this, stage: _stage);
   KeyRecorder? _recorder;
   VoidCallback? _closeWebBridge;
+  VoidCallback? _closeLocalBridge;
+  final _screenshotBoundary = GlobalKey(debugLabel: 'KeyFlow screenshot');
   bool _ownsController = false;
 
   final _matcher = KeyMatcher();
@@ -641,6 +676,7 @@ class _KeyFlowState extends State<KeyFlow>
     _keepFocusReachable();
     if (kDebugMode) _noteMacAccessibility();
     _openWebBridge();
+    _openLocalBridge();
   }
 
   void _tellCaptionChanged() {
@@ -654,31 +690,63 @@ class _KeyFlowState extends State<KeyFlow>
     _closeWebBridge = null;
     final name = widget.webBridge;
     if (name != null) {
-      _closeWebBridge = KeyFlowWebBridge.open(_controller, name: name);
+      _closeWebBridge = KeyFlowBridge.openOnWeb(_controller, name: name);
+    }
+  }
+
+  void _openLocalBridge() {
+    _closeLocalBridge?.call();
+    _closeLocalBridge = null;
+    final name = widget.localBridge;
+    if (name != null) {
+      _closeLocalBridge = KeyFlowBridge.openLocally(
+        _controller,
+        name: name,
+        directory: widget.localBridgeDirectory,
+      );
+    }
+  }
+
+  /// The app under this KeyFlow as a PNG, after the frame that is due, if
+  /// one is: what the person sees once it is drawn.
+  Future<Uint8List> _screenshot() async {
+    if (SchedulerBinding.instance.hasScheduledFrame) {
+      await SchedulerBinding.instance.endOfFrame;
+    }
+    final boundary = _screenshotBoundary.currentContext?.findRenderObject();
+    if (boundary is! RenderRepaintBoundary || !mounted) {
+      throw StateError('The app is not on screen');
+    }
+    final image = await boundary.toImage(
+      pixelRatio: View.of(context).devicePixelRatio,
+    );
+    try {
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (bytes == null) {
+        throw StateError('The screenshot could not be encoded');
+      }
+      return bytes.buffer.asUint8List();
+    } finally {
+      image.dispose();
     }
   }
 
   static var _notedMacAccessibility = false;
+  Timer? _macAccessibilityNote;
 
   /// Flutter on macOS shows its controls to accessibility clients other than
   /// VoiceOver (agents, automation, Accessibility Inspector) only once the
-  /// window says a screen reader started. Says how, once, in debug builds.
+  /// window says a screen reader started. Says how, once, in debug builds,
+  /// when the app has not turned accessibility on shortly after launch.
   void _noteMacAccessibility() {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) return;
-    SchedulerBinding.instance.addPostFrameCallback((_) {
-      if (_notedMacAccessibility ||
-          WidgetsBinding.instance.platformDispatcher.semanticsEnabled) {
-        return;
-      }
-      _notedMacAccessibility = true;
+    if (_notedMacAccessibility) return;
+    _notedMacAccessibility = true;
+    _macAccessibilityNote = Timer(kMacAccessibilityGrace, () {
+      if (WidgetsBinding.instance.platformDispatcher.semanticsEnabled) return;
       debugPrint(
         'key_flow: on macOS, agents and automation see no controls until the '
-        'window turns accessibility on. Add to macos/Runner/'
-        'MainFlutterWindow.swift, after RegisterGeneratedPlugins: '
-        'DispatchQueue.main.async { NotificationCenter.default.post(name: '
-        'NSNotification.Name("NSApplicationDidChangeAccessibilityEnhanced'
-        'UserInterfaceNotification"), object: NSApp, userInfo: '
-        '["AXEnhancedUserInterface": true]) }',
+        'window turns accessibility on. $kMacAccessibilityFix',
       );
     });
   }
@@ -696,6 +764,11 @@ class _KeyFlowState extends State<KeyFlow>
     if (widget.webBridge != oldWidget.webBridge ||
         !identical(widget.controller, oldWidget.controller)) {
       _openWebBridge();
+    }
+    if (widget.localBridge != oldWidget.localBridge ||
+        widget.localBridgeDirectory != oldWidget.localBridgeDirectory ||
+        !identical(widget.controller, oldWidget.controller)) {
+      _openLocalBridge();
     }
   }
 
@@ -740,7 +813,9 @@ class _KeyFlowState extends State<KeyFlow>
   void dispose() {
     FocusManager.instance.removeListener(_keepFocusReachable);
     _timer?.cancel();
+    _macAccessibilityNote?.cancel();
     _closeWebBridge?.call();
+    _closeLocalBridge?.call();
     _detach();
     _stage.dispose();
     _rootNode.dispose();
@@ -1063,32 +1138,35 @@ class _KeyFlowState extends State<KeyFlow>
         focusNode: _rootNode,
         includeSemantics: false,
         onKeyEvent: _onKey,
-        child: Stack(
-          fit: StackFit.passthrough,
-          alignment: Alignment.topLeft,
-          children: [
-            widget.child,
-            Positioned(
-              left: 0,
-              top: 0,
-              width: 0,
-              height: 0,
-              child: Focus(
-                focusNode: _panelNode,
-                includeSemantics: false,
-                onKeyEvent: _onPanelKey,
-                child: const SizedBox.shrink(),
+        child: RepaintBoundary(
+          key: _screenshotBoundary,
+          child: Stack(
+            fit: StackFit.passthrough,
+            alignment: Alignment.topLeft,
+            children: [
+              widget.child,
+              Positioned(
+                left: 0,
+                top: 0,
+                width: 0,
+                height: 0,
+                child: Focus(
+                  focusNode: _panelNode,
+                  includeSemantics: false,
+                  onKeyEvent: _onPanelKey,
+                  child: const SizedBox.shrink(),
+                ),
               ),
-            ),
-            if (_panel != KeyFlowPanel.none)
-              Positioned.fill(child: _buildPanel(context)),
-            Positioned.fill(
-              child: KeyStageLayer(
-                stage: _stage,
-                showCaption: widget.showCaptions,
+              if (_panel != KeyFlowPanel.none)
+                Positioned.fill(child: _buildPanel(context)),
+              Positioned.fill(
+                child: KeyStageLayer(
+                  stage: _stage,
+                  showCaption: widget.showCaptions,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
