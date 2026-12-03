@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## [0.5.0]
+
+- Merge branch 'main' into prod
+
+
 ## [0.4.0]
 
 - Merge branch 'feat/command-input'
