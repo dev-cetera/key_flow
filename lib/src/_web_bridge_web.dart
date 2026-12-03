@@ -23,12 +23,13 @@ void Function() openWebBridge(KeyFlowBridge bridge, String name) {
   api['commands'] = (() => bridge.commands().jsify()).toJS;
   api['tools'] = (() => bridge.tools().jsify()).toJS;
   api['spots'] = (() => bridge.spots().jsify()).toJS;
-  api['run'] = ((JSString id, JSAny? args) {
+  // args is optional, as help says: a converted function checks its arity.
+  api['run'] = ((JSString id, [JSAny? args]) {
     return _promise(() async {
       return (await bridge.run(id.toDart, args.dartify())).jsify();
     });
   }).toJS;
-  api['runTool'] = ((JSString tool, JSAny? args) {
+  api['runTool'] = ((JSString tool, [JSAny? args]) {
     return _promise(() async {
       return (await bridge.runTool(tool.toDart, args.dartify())).jsify();
     });
