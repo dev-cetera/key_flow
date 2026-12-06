@@ -450,6 +450,9 @@ final class KeyStroke {
   /// Whether this is a key a text field uses to edit or move through text,
   /// which a shortcut must not take from it.
   bool get editsText {
+    // ⌘↩ (Ctrl+↩ elsewhere) submits a form; no text field types or edits
+    // with it, so it reaches commands while someone types.
+    if (logical == LogicalKeyboardKey.enter && (meta || control)) return false;
     if (_textEditingKeys.contains(logical)) return true;
     return (meta || control) && _textCommandKeys.contains(logical);
   }

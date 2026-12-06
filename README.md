@@ -120,7 +120,19 @@ KeyHint(
 
 key_flow adds a `keyflow` group with the palette (⌘K), the shortcut sheet (`?`, ⌘/), jump mode (⌘J) and moving between areas (F6, ⇧F6). Change their names and keys with `KeyFlowBuiltIns`, their words with `KeyFlowStrings`, and their colours with `KeyFlowStyle` (taken from the app's `Theme` by default). `panelBuilder` wraps or replaces any panel; `KeyFlow.of(context)` gives a custom panel everything it needs.
 
-Hide a command from a place with `hiddenFrom: {KeySurface.palette}` (or `menuBar`, `helpSheet`, `prefixPanel`, `agents`). Wrap controls only the person should press, such as approving what an agent asks for, in `KeyJumpExclude`, and give their commands no keys and `hiddenFrom: {KeySurface.agents}`.
+Hide a command from a place with `hiddenFrom: {KeySurface.palette}` (or `menuBar`, `helpSheet`, `prefixPanel`, `agents`).
+
+## What stays the person's
+
+An app that agents drive still has controls only the person may press: approving what an agent asks for, answering a question the app puts to the person, a switch that stops every agent. Wrap them in `KeyPersonOnly` and give their commands no keys and `hiddenFrom: {KeySurface.agents}`:
+
+```dart
+KeyPersonOnly(
+  child: FilledButton(onPressed: approve, child: const Text('Allow')),
+)
+```
+
+The person presses them as any other control. Agents cannot: jump mode puts no letters on them, an agent's script fails on a press, drag or typing that would land on one, the local bridge's `act` refuses them, and `run(id, byAgent: true)`, `runTool` and every bridge call refuse a command hidden from agents, including through the keys a script presses. `KeyJumpExclude` alone only keeps a control out of jump mode.
 
 ## Menus
 
@@ -201,10 +213,14 @@ A failure rejects with an `Error` saying what went wrong. Any script in the page
 ```sh
 tool/key_flow_bridge.sh my_app help                       # every call, as text
 tool/key_flow_bridge.sh my_app screen                     # what is on screen
+tool/key_flow_bridge.sh my_app act '{"label": "Name", "action": "setText", "text": "Milk"}'
+tool/key_flow_bridge.sh my_app act '{"node": 42}'          # taps it
 tool/key_flow_bridge.sh my_app run '{"id": "file.new"}'
 tool/key_flow_bridge.sh my_app play '{"script": {"steps": [{"do": "tap", "at": "add"}]}}'
 tool/key_flow_bridge.sh my_app screenshot /tmp/my_app.png
 ```
+
+`act` does to anything `screen` lists what a screen reader would: `tap` (the default), `longPress`, `setText` with `text` (a text field without the focus is tapped first, as a screen reader does), `focus`, `increase`, `decrease`, `scrollUp`/`Down`/`Left`/`Right` or `dismiss`. Name it by its `node`, or by its `label`: the exact label first, else the one label that contains it, with `index` for the n-th of several. It reaches every named control, anchor or not. A window that is hidden or behind others stops drawing, so the bridge draws frames while a call runs, and `act`, `run` and `runTool` answer once what they started has begun to draw (or after 200 ms, if nothing draws). Whatever comes through a bridge is an agent's: see [What stays the person's](#what-stays-the-persons).
 
 Underneath, each call is `POST <url>/<call>` with `Authorization: Bearer <token>` and its arguments as a JSON object. The answer is `{"result": ...}`, or `{"error": "..."}` with 400 (a bad call, or one that cannot run now), 401, 403, 404 or 405. Only the user who runs the app can read the file (600, in a 700 folder), and requests must come to `127.0.0.1` or `localhost` with the token, so a web page cannot reach it. Still, anything that reads the file can run every command: turn it on only in builds for developers, such as `localBridge: kDebugMode ? 'my_app' : null`. A sandboxed macOS app also needs `com.apple.security.network.server` in its entitlements, and writes the file inside its container (`~/Library/Containers/<bundle id>/Data/.key_flow/bridges/`); give the script that path, or set `localBridgeDirectory`. An app that crashed leaves its file behind; the script says so instead of failing to connect.
 
@@ -299,6 +315,10 @@ final root = view.owner!.semanticsOwner!.rootSemanticsNode!;
 expect(findAccessibilityIssues(root), isEmpty);   // unnamed, or no keyboard way in
 handle.dispose();
 ```
+
+## Upgrading from 0.6
+
+`KeyFlowController.play` and `run` take `byAgent`, and `runTool` now refuses commands hidden from `KeySurface.agents`, as a model is an agent.
 
 ## Upgrading from 0.5
 

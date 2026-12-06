@@ -595,4 +595,31 @@ void main() {
       }
     });
   });
+
+  group('editsText', () {
+    KeyStroke stroke(
+      LogicalKeyboardKey key, {
+      bool meta = false,
+      bool control = false,
+    }) {
+      return KeyStroke(
+        logical: key,
+        physical: PhysicalKeyboardKey.enter,
+        meta: meta,
+        control: control,
+      );
+    }
+
+    test('plain Enter belongs to the text field', () {
+      expect(stroke(LogicalKeyboardKey.enter).editsText, isTrue);
+    });
+
+    test('meta+Enter and ctrl+Enter reach commands', () {
+      expect(stroke(LogicalKeyboardKey.enter, meta: true).editsText, isFalse);
+      expect(
+        stroke(LogicalKeyboardKey.enter, control: true).editsText,
+        isFalse,
+      );
+    });
+  });
 }

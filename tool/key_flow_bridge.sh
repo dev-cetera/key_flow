@@ -10,12 +10,13 @@
 #             $KEY_FLOW_BRIDGES/<name>.json) or the path of a bridge file
 #             (a sandboxed macOS app writes it inside its container:
 #             ~/Library/Containers/<bundle id>/Data/.key_flow/bridges/).
-#   <call>    help, commands, tools, spots, screen, screenshot, run, runTool,
-#             play, stop, record, note, recording, stopRecording.
+#   <call>    help, commands, tools, spots, screen, screenshot, act, run,
+#             runTool, play, stop, record, note, recording, stopRecording.
 #
 # Examples:
 #   key_flow_bridge.sh my_app help
 #   key_flow_bridge.sh my_app run '{"id": "add"}'
+#   key_flow_bridge.sh my_app act '{"label": "Name", "action": "setText", "text": "Milk"}'
 #   key_flow_bridge.sh my_app play '{"script": {"steps": [{"do": "tap", "at": "add"}]}}'
 #   key_flow_bridge.sh my_app screenshot /tmp/my_app.png
 #

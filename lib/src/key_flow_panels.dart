@@ -704,7 +704,8 @@ class _KeyJumpLayerState extends State<KeyJumpLayer> {
       if (node is FocusScopeNode) continue;
       final target = node.context;
       if (target == null || !target.mounted) continue;
-      if (target.findAncestorWidgetOfExactType<KeyJumpExclude>() != null) {
+      if (target.findAncestorWidgetOfExactType<KeyJumpExclude>() != null ||
+          KeyPersonOnly.contains(target)) {
         continue;
       }
       final route = ModalRoute.of(target);
@@ -845,7 +846,8 @@ class _KeyJumpLayerState extends State<KeyJumpLayer> {
 /// Keeps the controls inside [child] out of jump mode. For controls only
 /// the person should press, such as approving what an agent asks for: an
 /// agent typing letters must not reach them. Tab still does, as it must for
-/// a person without a mouse.
+/// a person without a mouse. [KeyPersonOnly] does this and also keeps
+/// agents' scripts and bridge calls off them.
 class KeyJumpExclude extends StatelessWidget {
   /// The controls to keep out.
   final Widget child;
