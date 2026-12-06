@@ -19,6 +19,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
 import '/key_flow.dart';
+import '_key_person_only_registry.dart';
 import '_key_player.dart';
 import '_key_recorder.dart';
 import '_platform_semantics.dart';
@@ -408,9 +409,21 @@ class KeyFlowController extends ChangeNotifier {
   /// completes with null. Throws an [ArgumentError] when nothing here has
   /// this id or [input] does not fit, and a [StateError] when the command
   /// cannot run now or cannot take input.
-  Future<Object?> run(String id, {Map<String, Object?>? input}) async {
+  ///
+  /// [byAgent] says an agent asked for it, not the person or the app's own
+  /// code: a command or group hidden from [KeySurface.agents] is then
+  /// refused with a [StateError], as it is the person's to run. Bridges and
+  /// [runTool] always pass it.
+  Future<Object?> run(
+    String id, {
+    Map<String, Object?>? input,
+    bool byAgent = false,
+  }) async {
     final host = _requireHost();
     final item = currentTree.find(id);
+    if (byAgent && item != null && item.isHiddenFrom(KeySurface.agents)) {
+      throw StateError('"$id" is the person\'s to run, not an agent\'s');
+    }
     switch (item) {
       case null:
         throw ArgumentError.value(id, 'id', 'no command or group here');
@@ -450,14 +463,19 @@ class KeyFlowController extends ChangeNotifier {
   /// returned (null for one that takes no input).
   ///
   /// Throws an [ArgumentError] when no command has that name now, or the
-  /// arguments do not fit it.
+  /// arguments do not fit it. A model is an agent, so a command hidden from
+  /// [KeySurface.agents] is refused; see [run]'s `byAgent`.
   Future<Object?> runTool(String name, [Map<String, Object?>? arguments]) {
     final command = currentTree.commandForTool(name);
     if (command == null) {
       throw ArgumentError.value(name, 'name', 'no such tool here');
     }
     final takesInput = command.acceptsInput;
-    return run(command.id, input: takesInput ? (arguments ?? const {}) : null);
+    return run(
+      command.id,
+      input: takesInput ? (arguments ?? const {}) : null,
+      byAgent: true,
+    );
   }
 
   /// The app under the [KeyFlow] as a PNG, at its window's pixel ratio, with
@@ -468,6 +486,18 @@ class KeyFlowController extends ChangeNotifier {
   /// Every [KeyAnchor] on screen now, on the route on top, in reading order:
   /// for an agent, what it can point at, tap or type into.
   List<KeySpot> get spots => anchors.spots();
+
+  /// The [KeyPersonOnly]s under the [KeyFlow]; read them through
+  /// [isPersonOnlyAt].
+  @internal
+  final personOnly = KeyPersonOnlyRegistry();
+
+  /// Whether [point], in the logical pixels of the window [viewId], falls on
+  /// a control kept for the person by [KeyPersonOnly]: what a press of an
+  /// agent's must not reach.
+  bool isPersonOnlyAt(Offset point, {required int viewId}) {
+    return personOnly.covers(point, viewId);
+  }
 
   /// The one anchor on screen that [place] names; see [KeyPlace].
   ///
@@ -480,15 +510,25 @@ class KeyFlowController extends ChangeNotifier {
   ///
   /// [personPress] says what a press of the person's own does meanwhile;
   /// Escape and [stopPlaying] stop it too. Completes with how it ended.
+  ///
+  /// [byAgent] says an agent wrote the script, as a bridge's always is: it
+  /// then fails on a step that would press, drag or type on a
+  /// [KeyPersonOnly] control, and on a command or keys that would run one
+  /// hidden from [KeySurface.agents].
   /// Throws a [StateError] when a script is already playing, and rethrows a
   /// step's failure (an anchor not on screen, a command that cannot run)
   /// after taking the cursors away.
   Future<KeyPlayEnd> play(
     KeyScript script, {
     KeyPersonPress personPress = KeyPersonPress.stops,
+    bool byAgent = false,
   }) {
     final host = _requireHost();
-    final playing = host._player.play(script, personPress: personPress);
+    final playing = host._player.play(
+      script,
+      personPress: personPress,
+      byAgent: byAgent,
+    );
     _changed();
     return playing.whenComplete(_changed);
   }
@@ -921,9 +961,17 @@ class _KeyFlowState extends State<KeyFlow>
   }
 
   @override
-  bool pressStroke(KeyStroke stroke) {
-    return _onStroke(stroke, isRepeat: false) == KeyEventResult.handled;
+  bool pressStroke(KeyStroke stroke, {required bool byAgent}) {
+    _strokeByAgent = byAgent;
+    try {
+      return _onStroke(stroke, isRepeat: false) == KeyEventResult.handled;
+    } finally {
+      _strokeByAgent = false;
+    }
   }
+
+  /// Whether the stroke being handled was pressed by an agent's script.
+  var _strokeByAgent = false;
 
   KeyEventResult _onStroke(KeyStroke stroke, {required bool isRepeat}) {
     // The palette, the help sheet and jump mode read their own keys.
@@ -953,6 +1001,12 @@ class _KeyFlowState extends State<KeyFlow>
       case KeyMatchIgnored():
         return KeyEventResult.ignored;
       case KeyMatchRun(:final command):
+        if (_strokeByAgent && command.isHiddenFrom(KeySurface.agents)) {
+          _closeAll();
+          throw StateError(
+            '"${command.id}" is the person\'s to run, not an agent\'s',
+          );
+        }
         _runFromKeys(command);
       case KeyMatchClosed():
         _closeAll();

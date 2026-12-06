@@ -24,6 +24,7 @@ export './key_flow_style.dart';
 export './key_matcher.dart';
 export './key_node.dart';
 export './key_param.dart';
+export './key_person_only.dart';
 export './key_recording.dart';
 export './key_script.dart';
 export './key_target.dart';

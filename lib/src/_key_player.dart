@@ -34,8 +34,9 @@ abstract interface class KeyPlayerHost {
   KeyFlowController get controller;
 
   /// Presses [stroke] as if typed, where the person is. False when nothing
-  /// here takes it.
-  bool pressStroke(KeyStroke stroke);
+  /// here takes it. With [byAgent], throws a [StateError] instead of running
+  /// a command hidden from [KeySurface.agents].
+  bool pressStroke(KeyStroke stroke, {required bool byAgent});
 
   /// [step] has played, with [defaultCursor] for a step naming none, out of
   /// the script's [cursors]: for a recording running meanwhile.
@@ -209,6 +210,10 @@ final class KeyPlayer {
   Completer<void>? _stop;
   ui.PointerDataPacketCallback? _personPackets;
 
+  /// Whether the script playing is an agent's, which may not reach what
+  /// [KeyPersonOnly] keeps for the person.
+  var _byAgent = false;
+
   /// Whether a script is playing.
   bool get isPlaying => _stop != null;
 
@@ -228,6 +233,7 @@ final class KeyPlayer {
   Future<KeyPlayEnd> play(
     KeyScript script, {
     required KeyPersonPress personPress,
+    required bool byAgent,
   }) async {
     if (isPlaying) throw StateError('A script is already playing');
     final cursors = script.cursors.isEmpty
@@ -242,6 +248,7 @@ final class KeyPlayer {
     _checkCursors(script.steps, ids);
     _stop = Completer<void>();
     _speed = script.speed;
+    _byAgent = byAgent;
     try {
       await _frame();
       _enter(cursors);
@@ -258,6 +265,7 @@ final class KeyPlayer {
     } finally {
       _leave();
       _stop = null;
+      _byAgent = false;
     }
   }
 
@@ -473,6 +481,7 @@ final class KeyPlayer {
         'would reach instead',
       );
     }
+    if (mustReach) _refusePersonOnly(spot.rect.center, '"$at"');
     return spot;
   }
 
@@ -540,6 +549,7 @@ final class KeyPlayer {
     _down(hand);
     await _sleep(hold == Duration.zero ? _scaled(_pressPause) : hold);
     final target = end ?? start + by!;
+    _refusePersonOnly(target, 'Where the drag of "$at" ends');
     final distance = (target - start).distance;
     await _animate(_scaled(_travelTime(distance) * 1.4), (t) {
       final next = Offset.lerp(start, target, Curves.easeInOut.transform(t))!;
@@ -621,6 +631,12 @@ final class KeyPlayer {
     if (field == null) {
       throw StateError('No text field has the focus to type into');
     }
+    if (_byAgent && KeyPersonOnly.contains(field.context)) {
+      throw StateError(
+        'The field with the focus is the person\'s to type into, not an '
+        'agent\'s',
+      );
+    }
     var i = 0;
     for (final character in text.characters) {
       _checkStop();
@@ -660,7 +676,7 @@ final class KeyPlayer {
       await _sleep(_scaled(const Duration(milliseconds: 350)));
       for (final step in binding.steps) {
         _checkStop();
-        if (!host.pressStroke(step.toStroke())) {
+        if (!host.pressStroke(step.toStroke(), byAgent: _byAgent)) {
           throw StateError('"$keys" does nothing here');
         }
         await _frame();
@@ -677,6 +693,12 @@ final class KeyPlayer {
     String command,
     Map<String, Object?> args,
   ) async {
+    // Checked before its control is pressed, which runs it as a person's
+    // press would.
+    final entry = host.controller.currentTree.find(command);
+    if (_byAgent && entry != null && entry.isHiddenFrom(KeySurface.agents)) {
+      throw StateError('"$command" is the person\'s to run, not an agent\'s');
+    }
     final spot = _controlOf(command);
     if (spot != null && spot.reachable && args.isEmpty) {
       await _tap(hand, spot.place);
@@ -689,7 +711,20 @@ final class KeyPlayer {
       stage._pressCursor(hand.cursor.id, pressed: false);
       stage._ring(hand.position, hand.cursor.color, _stamp, tap: true);
     }
-    await host.controller.run(command, input: args.isEmpty ? null : args);
+    await host.controller.run(
+      command,
+      input: args.isEmpty ? null : args,
+      byAgent: _byAgent,
+    );
+  }
+
+  /// Throws a [StateError] when an agent's script would press at [point], on
+  /// a control [KeyPersonOnly] keeps for the person. [what] names the place.
+  void _refusePersonOnly(Offset point, String what) {
+    if (!_byAgent) return;
+    if (host.controller.isPersonOnlyAt(point, viewId: _viewId)) {
+      throw StateError('$what is the person\'s to press, not an agent\'s');
+    }
   }
 
   /// The one control of [command] on screen, if exactly one shows.

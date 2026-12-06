@@ -17,6 +17,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/semantics.dart';
 
 import '_platform_semantics.dart';
@@ -201,13 +202,13 @@ final class LocalBridgeServer {
       final call = request.uri.pathSegments.single;
       final args = await _arguments(request);
       if (call == 'screenshot') {
-        final png = await _bridge.screenshot();
+        final png = await _drawingWhile(_bridge.screenshot);
         response.headers.contentType = ContentType('image', 'png');
         response.add(png);
         await response.close();
         return;
       }
-      final result = await _call(call, args);
+      final result = await _drawingWhile(() => _call(call, args));
       await _answer(response, HttpStatus.ok, {'result': result});
     } on _UnknownCall catch (error) {
       await _answer(response, HttpStatus.notFound, {'error': error.message});
@@ -257,6 +258,33 @@ final class LocalBridgeServer {
     return null;
   }
 
+  /// Runs [work] with frames drawn every [_kFrame] while it runs, when the
+  /// app is not drawing them itself: a window that is hidden, minimised or
+  /// behind others stops its frames, and an agent driving it from out of
+  /// the person's way would otherwise wait on animations that never move
+  /// and read a screen that never changes.
+  static Future<T> _drawingWhile<T>(Future<T> Function() work) async {
+    final binding = SchedulerBinding.instance;
+    if (binding.framesEnabled) return work();
+    var working = true;
+    Future<void> draw() async {
+      while (working) {
+        binding.scheduleForcedFrame();
+        await Future<void>.delayed(_kFrame);
+      }
+    }
+
+    final drawing = draw();
+    try {
+      return await work();
+    } finally {
+      working = false;
+      await drawing;
+    }
+  }
+
+  static const _kFrame = Duration(milliseconds: 16);
+
   static bool _sameText(String a, String b) {
     if (a.length != b.length) return false;
     var difference = 0;
@@ -299,6 +327,30 @@ final class LocalBridgeServer {
         return bridge.spots();
       case 'screen':
         return bridge.screen();
+      case 'act':
+        int? whole(String name) {
+          final value = args[name];
+          if (value == null) return null;
+          if (value is! int) {
+            throw ArgumentError.value(value, name, 'expected a whole number');
+          }
+          return value;
+        }
+        String? maybeText(String name) {
+          final value = args[name];
+          if (value == null) return null;
+          if (value is! String) {
+            throw ArgumentError.value(value, name, 'expected text');
+          }
+          return value;
+        }
+        return bridge.act(
+          node: whole('node'),
+          label: maybeText('label'),
+          index: whole('index'),
+          action: maybeText('action') ?? 'tap',
+          text: maybeText('text'),
+        );
       case 'run':
         return bridge.run(text('id'), args['args']);
       case 'runTool':

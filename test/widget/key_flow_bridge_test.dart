@@ -118,6 +118,12 @@ void main() {
               width: 200,
               child: TextField(decoration: InputDecoration(labelText: 'Name')),
             ),
+            KeyPersonOnly(
+              child: ElevatedButton(
+                onPressed: () => added += 100,
+                child: const Text('Allow'),
+              ),
+            ),
           ],
         ),
       ),
@@ -403,6 +409,39 @@ void main() {
     final rect = item('Add')['rect']! as List;
     expect(rect, hasLength(4));
     expect((rect[2] as num) > 0 && (rect[3] as num) > 0, isTrue);
+    await mount(tester, const SizedBox());
+  });
+
+  testWidgets('act does what a screen reader does, never to the person\'s', (
+    tester,
+  ) async {
+    await mount(tester, app());
+    final bridge = await bridgeFile(tester);
+    await tester.pump();
+    final tapped = await call(tester, bridge, 'act', args: {'label': 'Add'});
+    expect(tapped.status, 200, reason: '${tapped.body}');
+    expect(added, 1);
+
+    final allow = await call(tester, bridge, 'act', args: {'label': 'Allow'});
+    expect(allow.status, 400);
+    expect((allow.body! as Map)['error'], contains('person'));
+    final disabled = await call(tester, bridge, 'act', args: {'label': 'Nope'});
+    expect(disabled.status, 400);
+    final badAction = await call(
+      tester,
+      bridge,
+      'act',
+      args: {'label': 'Add', 'action': 'copy'},
+    );
+    expect(badAction.status, 400);
+    final nothing = await call(
+      tester,
+      bridge,
+      'act',
+      args: {'label': 'Nowhere'},
+    );
+    expect(nothing.status, 400);
+    expect(added, 1);
     await mount(tester, const SizedBox());
   });
 
