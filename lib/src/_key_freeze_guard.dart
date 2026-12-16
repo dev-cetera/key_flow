@@ -70,17 +70,16 @@ final class KeyFreezeGuard {
   /// The free place a press at [point] in the window [viewId] lands on, or
   /// null when it lands on anything else.
   KeyFreeArea? areaAt(Offset point, int viewId) {
-    final hit = anchors.hitTests.at(point, viewId).firstOrNull;
-    if (hit == null) return null;
-    for (RenderObject? at = hit; at != null; at = at.parent) {
+    final hits = anchors.hitTests.at(point, viewId);
+    if (hits.isEmpty) return null;
+    for (RenderObject? at = hits.first; at != null; at = at.parent) {
       if (at is RenderKeyFreezeExempt) return (box: at, spot: null);
     }
     KeyFreeArea? innermost;
     for (final spot in freeze.places.expand(anchors.named)) {
       if (spot.viewId != viewId || !spot.rect.contains(point)) continue;
       final box = spot.context.findRenderObject()! as RenderBox;
-      // Around it, when nothing inside it takes a press there.
-      if (!isAtOrInside(hit, box) && !isAtOrInside(box, hit)) continue;
+      if (!reaches(hits, box)) continue;
       final outer = innermost?.spot;
       if (outer == null || spot.within.length > outer.within.length) {
         innermost = (box: box, spot: spot);

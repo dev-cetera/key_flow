@@ -139,7 +139,8 @@ final class KeyCursor {
 final class KeyScript {
   /// The cursors, in the order they appear. Each step uses the one its
   /// `cursor` names, or the first. One of [KeyCursorKind.forPlatform] when
-  /// empty.
+  /// empty. None shows in a script that has no use for one, such as one that
+  /// only types.
   final List<KeyCursor> cursors;
 
   /// What happens, in order.

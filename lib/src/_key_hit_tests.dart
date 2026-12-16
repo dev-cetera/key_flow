@@ -55,9 +55,7 @@ final class KeyHitTests {
       () => WidgetsBinding.instance.hitTestInView(result, position, viewId),
       target: target,
     );
-    return [
-      for (final entry in result.path) entry.target,
-    ].whereType<RenderObject>().toList();
+    return renderObjectsIn(result);
   }
 
   /// Whether the press being made goes through [exempt] to what is under it.
@@ -65,6 +63,15 @@ final class KeyHitTests {
     final target = _target;
     return isFrozen && target != null && !isAtOrInside(target, exempt);
   }
+}
+
+/// Whether a press that went through [hits], the innermost first, reaches
+/// [box]: something in it was hit, or only what is around it, as nothing in
+/// it takes presses there. A see-through layer on top, such as the area a
+/// card is dragged by, hands the press on and so covers nothing.
+bool reaches(List<RenderObject> hits, RenderObject box) {
+  if (hits.any((hit) => isAtOrInside(hit, box))) return true;
+  return hits.isNotEmpty && isAtOrInside(box, hits.first);
 }
 
 /// Whether [node] is [outer] or somewhere inside it.
@@ -86,4 +93,11 @@ final class RenderKeyFreezeExempt extends RenderProxyBox {
     if (hitTests?.goesThrough(this) ?? false) return false;
     return super.hitTest(result, position: position);
   }
+}
+
+/// What [result] went through, the innermost first.
+List<RenderObject> renderObjectsIn(HitTestResult result) {
+  return [
+    for (final entry in result.path) entry.target,
+  ].whereType<RenderObject>().toList();
 }

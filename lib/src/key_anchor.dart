@@ -287,8 +287,9 @@ final class KeyAnchorRegistry {
     final box = spot.context.findRenderObject()!;
     final hit = hitTests
         .at(spot.rect.center, spot.viewId, target: box)
+        .where((hit) => isAtOrInside(hit, box))
         .firstOrNull;
-    if (hit == null || !isAtOrInside(hit, box)) return false;
+    if (hit == null) return false;
     for (RenderObject? at = hit; at != null; at = at.parent) {
       if (at is RenderSemanticsAnnotations) {
         final enabled = at.properties.enabled;
@@ -346,7 +347,10 @@ final class KeyAnchorRegistry {
       within: _idsAround(element),
       label: widget.label,
       rect: rect,
-      reachable: _reaches(box, rect.center, view.flutterView.viewId),
+      reachable: reaches(
+        hitTests.at(rect.center, view.flutterView.viewId, target: box),
+        box,
+      ),
       viewId: view.flutterView.viewId,
       context: element,
     );
@@ -373,14 +377,5 @@ final class KeyAnchorRegistry {
       node = node.parent;
     }
     return node is RenderView ? node : null;
-  }
-
-  /// Whether a pointer at [position] reaches [box]: the first render object
-  /// hit is [box], inside it, or around it (nothing inside [box] takes hits
-  /// there). Anything else is drawn over it.
-  bool _reaches(RenderBox box, Offset position, int viewId) {
-    final hit = hitTests.at(position, viewId, target: box).firstOrNull;
-    if (hit == null) return false;
-    return isAtOrInside(hit, box) || isAtOrInside(box, hit);
   }
 }

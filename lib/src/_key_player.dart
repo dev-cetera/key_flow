@@ -287,7 +287,7 @@ final class KeyPlayer {
       await _frame();
       _enter(cursors);
       _holdOffPerson();
-      await _fade(to: 1);
+      if (script.steps.any(_usesCursor)) await _fade(to: 1);
       for (final step in script.steps) {
         await _do(step, cursors.first.id);
         host.played(step, cursors.first.id, cursors);
@@ -426,6 +426,23 @@ final class KeyPlayer {
     _personPackets = null;
     _personPressing.clear();
   }
+
+  /// Whether a cursor has anything to do in [step]: one that only types,
+  /// waits or says something would leave it standing about.
+  static bool _usesCursor(KeyStep step) => switch (step) {
+    KeyTypeStep(:final at) => at != null,
+    KeyTogetherStep(:final steps) => steps.any(_usesCursor),
+    KeyPressStep() ||
+    KeyCaptionStep() ||
+    KeyWaitStep() ||
+    KeyWaitForStep() => false,
+    KeyPointStep() ||
+    KeyTapStep() ||
+    KeyHoldStep() ||
+    KeyDragStep() ||
+    KeyScrollToStep() ||
+    KeyRunStep() => true,
+  };
 
   Future<void> _fade({required double to}) async {
     final from = stage.cursors.firstOrNull?.opacity ?? 0;
