@@ -19,6 +19,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
 import '/key_flow.dart';
+import '_key_freeze_barrier.dart';
+import '_key_freeze_guard.dart';
 import '_key_person_only_registry.dart';
 import '_key_player.dart';
 import '_key_recorder.dart';
@@ -509,7 +511,13 @@ class KeyFlowController extends ChangeNotifier {
   /// for real, with its captions, while people watch.
   ///
   /// [personPress] says what a press of the person's own does meanwhile;
-  /// Escape and [stopPlaying] stop it too. Completes with how it ended.
+  /// Escape and [stopPlaying] stop it too. Completes with how it ended. Null,
+  /// the default, is [KeyPersonPress.stops].
+  ///
+  /// While the app is frozen ([freeze]) the script still presses anything,
+  /// and the person still reaches what the freeze leaves them. Neither their
+  /// press nor Escape then stops it unless [personPress] is given as
+  /// [KeyPersonPress.stops].
   ///
   /// [byAgent] says an agent wrote the script, as a bridge's always is: it
   /// then fails on a step that would press, drag or type on a
@@ -520,7 +528,7 @@ class KeyFlowController extends ChangeNotifier {
   /// after taking the cursors away.
   Future<KeyPlayEnd> play(
     KeyScript script, {
-    KeyPersonPress personPress = KeyPersonPress.stops,
+    KeyPersonPress? personPress,
     bool byAgent = false,
   }) {
     final host = _requireHost();
@@ -530,7 +538,70 @@ class KeyFlowController extends ChangeNotifier {
       byAgent: byAgent,
     );
     _changed();
-    return playing.whenComplete(_changed);
+    return playing.whenComplete(() {
+      anchors.hitTests.guard?.changed();
+      _changed();
+    });
+  }
+
+  /// Presses the one anchor on screen that [place] names (see [findSpot]) as
+  /// a finger would, at once: no cursor, no travel, no scrolling to it. Keeps
+  /// it down for [hold], for a long press. Completes once it lets go.
+  ///
+  /// Works while the app is frozen ([freeze]), through a [KeyFreezeExempt]
+  /// over the place: a layer of the app's own can look at the person's press
+  /// and then pass it on.
+  ///
+  /// Throws a [StateError] when the place is not on screen, covered or
+  /// disabled, and while a script plays.
+  Future<void> press(String place, {Duration hold = Duration.zero}) =>
+      _requireHost()._player.press(place, hold: hold);
+
+  /// Locks the app for the person except the anchors [except] names, until
+  /// [KeyFreeze.release]: for showing someone the one thing to press next.
+  ///
+  /// ```dart
+  /// final freeze = keys.freeze(
+  ///   except: {'add'},
+  ///   onRefused: () => hint.pulse(),
+  ///   onPress: (spot, held) => next(),
+  /// );
+  /// ```
+  ///
+  /// [except] takes places as [findSpot] does; one that names several lets
+  /// them all through. They are looked up at every press, so they may move,
+  /// scroll, or be on a route opened later. One not on screen, or covered by
+  /// something else, lets nothing through. What is inside a
+  /// [KeyFreezeExempt] always works. A press already begun is let finish.
+  ///
+  /// Held back everywhere else: presses, drags, scrolling and hovering;
+  /// shortcuts and typing; menus of a [KeyFlowMenuBar]; and what a screen
+  /// reader does, though it still reads everything. Tab goes round the
+  /// controls in the places left. A field elsewhere loses the focus, and an
+  /// open panel closes. Code is not held back: [play], [press], [run], a
+  /// bridge.
+  ///
+  /// [onRefused] is called for each press held back, a pointer's or a screen
+  /// reader's. [onPress] is called when a press of the person's began and
+  /// ended on an excepted spot, with how long it was held, just before the
+  /// control's own tap. A screen reader's tap counts as held for no time, its
+  /// long press for [kLongPressTimeout]. Keys call neither.
+  ///
+  /// The platform's Back button and gesture go to the app as ever: hold them
+  /// back with a [PopScope] if they should wait.
+  ///
+  /// Goes with the [KeyFlow] when that is disposed. Throws a [StateError]
+  /// when the app is frozen already.
+  KeyFreeze freeze({
+    required Set<String> except,
+    VoidCallback? onRefused,
+    void Function(KeySpot spot, Duration held)? onPress,
+  }) {
+    return _requireHost()._freezeExcept(
+      except,
+      onRefused: onRefused,
+      onPress: onPress,
+    );
   }
 
   /// The caption a playing script shows now, or null when there is none.
@@ -635,6 +706,17 @@ class KeyFlowController extends ChangeNotifier {
   /// Runs [command] from a panel or a linked control.
   @internal
   void runEntry(KeyCommandEntry command) => _host?._runFromKeys(command);
+
+  /// Runs [command] from a native menu, which no barrier over the app covers.
+  @internal
+  void runFromNativeMenu(KeyCommandEntry command) {
+    final guard = anchors.hitTests.guard;
+    if (guard == null) {
+      runEntry(command);
+    } else {
+      guard.freeze.onRefused?.call();
+    }
+  }
 
   /// Closes the open group and opens [group] instead, from a panel.
   @internal
@@ -842,7 +924,36 @@ class _KeyFlowState extends State<KeyFlow>
     _stage.showRecording(false);
   }
 
+  KeyFreeze _freezeExcept(
+    Set<String> except, {
+    required VoidCallback? onRefused,
+    required void Function(KeySpot spot, Duration held)? onPress,
+  }) {
+    final anchors = _controller.anchors;
+    if (anchors.hitTests.isFrozen) {
+      throw StateError('The app is frozen already');
+    }
+    late final KeyFreezeGuard guard;
+    final freeze = KeyFreeze(
+      except: except,
+      onRefused: onRefused,
+      onPress: onPress,
+      onChanged: () => guard.changed(),
+      onReleased: () => guard.stop(),
+    );
+    guard = KeyFreezeGuard(
+      freeze: freeze,
+      anchors: anchors,
+      player: _player,
+      root: _rootNode,
+    );
+    if (isPanelShowing) _closeAll();
+    guard.start();
+    return freeze;
+  }
+
   void _detach() {
+    _controller.anchors.hitTests.guard?.freeze.release();
     _player.stop();
     _stopRecorder();
     if (identical(_controller._host, this)) _controller._host = null;
@@ -1192,34 +1303,37 @@ class _KeyFlowState extends State<KeyFlow>
         focusNode: _rootNode,
         includeSemantics: false,
         onKeyEvent: _onKey,
-        child: RepaintBoundary(
-          key: _screenshotBoundary,
-          child: Stack(
-            fit: StackFit.passthrough,
-            alignment: Alignment.topLeft,
-            children: [
-              widget.child,
-              Positioned(
-                left: 0,
-                top: 0,
-                width: 0,
-                height: 0,
-                child: Focus(
-                  focusNode: _panelNode,
-                  includeSemantics: false,
-                  onKeyEvent: _onPanelKey,
-                  child: const SizedBox.shrink(),
+        child: KeyFreezeBarrier(
+          hitTests: _controller.anchors.hitTests,
+          child: RepaintBoundary(
+            key: _screenshotBoundary,
+            child: Stack(
+              fit: StackFit.passthrough,
+              alignment: Alignment.topLeft,
+              children: [
+                widget.child,
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  width: 0,
+                  height: 0,
+                  child: Focus(
+                    focusNode: _panelNode,
+                    includeSemantics: false,
+                    onKeyEvent: _onPanelKey,
+                    child: const SizedBox.shrink(),
+                  ),
                 ),
-              ),
-              if (_panel != KeyFlowPanel.none)
-                Positioned.fill(child: _buildPanel(context)),
-              Positioned.fill(
-                child: KeyStageLayer(
-                  stage: _stage,
-                  showCaption: widget.showCaptions,
+                if (_panel != KeyFlowPanel.none)
+                  Positioned.fill(child: _buildPanel(context)),
+                Positioned.fill(
+                  child: KeyStageLayer(
+                    stage: _stage,
+                    showCaption: widget.showCaptions,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

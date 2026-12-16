@@ -280,7 +280,7 @@ Steps name what they act on by **anchor**. `KeyTarget` and `KeyHint` are anchors
 
 Captions show in a card key_flow draws. To show them in your own widget (a tour bar), pass `KeyFlow(showCaptions: false)` and read `controller.caption`, which notifies as it changes.
 
-Escape, `stopPlaying()` or a press of the person's own stops a script (`personPress: KeyPersonPress.ignored` keeps it playing, for recording); `play` then completes with `KeyPlayEnd.stopped`. Scripts also read and write JSON (`KeyScript.fromJson`, `toJson`), which is what the browser bridge takes. `speed: 2` plays twice as fast.
+Escape, `stopPlaying()` or a press of the person's own stops a script (`personPress: KeyPersonPress.ignored` keeps it playing, for recording; it differs while the app is [frozen](#freezing-all-but-one-place)); `play` then completes with `KeyPlayEnd.stopped`. Scripts also read and write JSON (`KeyScript.fromJson`, `toJson`), which is what the browser bridge takes. `speed: 2` plays twice as fast.
 
 ### Recording a script
 
@@ -305,6 +305,37 @@ What it writes down:
 - **Steps a script plays** while recording, as they are: an agent can drive the app by script and notes and record the lot.
 
 What it can't replay, such as a press on something inside no anchor, goes in `misses` with where and why, rather than being left out silently. The press or keys that stop the recording are left out. In the browser: `await keyFlow.record()`, `await keyFlow.note('…')`, `await keyFlow.stopRecording()`.
+
+## Freezing all but one place
+
+A guided tour points at one thing and waits for the person to press it. `freeze` locks everything else:
+
+```dart
+final keys = KeyFlow.of(context);
+final freeze = keys.freeze(
+  except: {'add'},                  // anchors, named as in a script
+  onRefused: () => hint.pulse(),    // a press was held back
+  onPress: (spot, held) => next(),  // one began and ended on the spot
+);
+freeze.except = {'row-3/tick'};     // on to the next place
+freeze.release();                   // safe to call twice
+```
+
+- **Held back outside the places left**: touches, clicks, drags, the wheel and hovering; shortcuts, typing and focus moves (Tab goes round the controls in the places left); the menus of `KeyFlowMenuBar`; and what a screen reader does, though it still reads everything. An open panel closes, and a field elsewhere loses the focus. Keys the app itself listens to through `HardwareKeyboard` still arrive there.
+- **Places are looked up at every press**, so they may move, scroll, or be on a sheet opened later. One not on screen, or with something over it, lets nothing through. A press that starts on one is delivered whole, wherever it ends. A place that names several (`tick` on every row) lets each through.
+- **Wrap what must always work** in `KeyFreezeExempt`, such as a Skip button.
+- **Scripts still press anything.** While one plays, the person still reaches what the freeze leaves them, so Skip works; neither their press nor Escape stops the script unless you pass `personPress: KeyPersonPress.stops`.
+- **The platform's Back** button and gesture are yours to handle: use `PopScope` if they should wait.
+
+One freeze at a time: a second throws a `StateError`. It ends with its `KeyFlow`.
+
+To look at the person's press before the app gets it, such as to turn away a tap where a long press is wanted, put a `KeyFreezeExempt` layer of your own over the place, then pass the right press on:
+
+```dart
+await keys.press('row-3', hold: const Duration(milliseconds: 600));
+```
+
+`press` touches the place at once, with no cursor and no travel, frozen or not. While frozen it goes through exempt layers to the place under them. It fails when the place is not on screen, covered or disabled, and while a script plays.
 
 ## Checking accessibility in tests
 

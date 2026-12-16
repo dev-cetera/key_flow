@@ -96,7 +96,7 @@ Future<KeyPlayEnd> playAll(
   WidgetTester tester,
   KeyFlowController controller,
   KeyScript script, {
-  KeyPersonPress personPress = KeyPersonPress.stops,
+  KeyPersonPress? personPress,
   Future<void> Function()? meanwhile,
   int meanwhileAtFrame = 10,
 }) async {

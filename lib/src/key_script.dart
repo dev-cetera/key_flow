@@ -672,6 +672,10 @@ enum KeyPlayEnd {
 }
 
 /// What happens when the person presses the screen while a script plays.
+///
+/// While the app is frozen too ([KeyFlowController.freeze]), their press goes
+/// where the freeze lets it whichever of these is given, and stops the script
+/// only when [stops] is given outright.
 enum KeyPersonPress {
   /// Their press stops the script, and goes no further: a viewer taps to
   /// take over.
