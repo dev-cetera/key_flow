@@ -21,6 +21,8 @@ export './key_flow_panels.dart';
 export './key_flow_root.dart';
 export './key_flow_screen.dart';
 export './key_flow_style.dart';
+export './key_freeze.dart';
+export './key_freeze_exempt.dart';
 export './key_matcher.dart';
 export './key_node.dart';
 export './key_param.dart';

@@ -15,6 +15,7 @@ import 'package:flutter/rendering.dart';
 import 'package:meta/meta.dart';
 
 import '/key_flow.dart';
+import '_key_hit_tests.dart';
 
 // ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
 
@@ -90,7 +91,8 @@ final class KeySpot {
   final Rect rect;
 
   /// Whether a tap at its centre reaches it, rather than something drawn
-  /// over it.
+  /// over it. While the app is frozen ([KeyFlowController.freeze]) this is
+  /// about a script's tap, which still reaches it, not the person's.
   final bool reachable;
 
   /// The id of the window it is in.
@@ -167,10 +169,12 @@ final class KeyPlace {
   }
 
   /// Whether [spot] is one this place names, leaving [index] aside.
-  bool matches(KeySpot spot) {
-    if (spot.id != id) return false;
+  bool matches(KeySpot spot) => _names(spot.id, spot.within);
+
+  bool _names(String anchor, List<String> around) {
+    if (anchor != id) return false;
     var at = 0;
-    for (final outer in spot.within) {
+    for (final outer in around) {
       if (at < within.length && within[at] == outer) at++;
     }
     return at == within.length;
@@ -190,6 +194,10 @@ final class KeyPlace {
 final class KeyAnchorRegistry {
   final _elements = <Element>{};
 
+  /// How presses find the anchors.
+  @internal
+  final hitTests = KeyHitTests();
+
   /// Adds the element of a [KeyAnchor].
   @internal
   void add(Element element) => _elements.add(element);
@@ -200,9 +208,11 @@ final class KeyAnchorRegistry {
 
   /// Every anchor drawn on screen now, on the route on top, in reading
   /// order: top to bottom, then left to right.
-  List<KeySpot> spots() {
+  List<KeySpot> spots() => _spotsOf(_elements);
+
+  List<KeySpot> _spotsOf(Iterable<Element> elements) {
     final found = <KeySpot>[];
-    for (final element in _elements) {
+    for (final element in elements) {
       final spot = _spotOf(element);
       if (spot != null) found.add(spot);
     }
@@ -248,33 +258,99 @@ final class KeyAnchorRegistry {
     return matches.single;
   }
 
-  KeySpot? _spotOf(Element element) {
-    if (!element.mounted) return null;
-    final widget = element.widget;
-    if (widget is! KeyAnchor) return null;
-    final box = element.renderObject;
+  /// The anchors on screen that [place] names, in reading order: none, or
+  /// several when it does not say which.
+  @internal
+  List<KeySpot> named(KeyPlace place) {
+    final sameId = _elements.where((element) {
+      final widget = element.widget;
+      return widget is KeyAnchor && widget.id == place.id;
+    });
+    final matches = _spotsOf(sameId).where(place.matches).toList();
+    final index = place.index;
+    if (index == null) return matches;
+    return index < matches.length ? [matches[index]] : const [];
+  }
+
+  /// Whether [place] names [anchor], the element of a [KeyAnchor].
+  @internal
+  bool isNamed(Element anchor, KeyPlace place) {
+    if (place.index != null) {
+      return named(place).any((spot) => identical(spot.context, anchor));
+    }
+    return place._names((anchor.widget as KeyAnchor).id, _idsAround(anchor));
+  }
+
+  /// Whether a press on [spot] lands on a control that says it is disabled.
+  @internal
+  bool isDisabled(KeySpot spot) {
+    final box = spot.context.findRenderObject()!;
+    final hit = hitTests
+        .at(spot.rect.center, spot.viewId, target: box)
+        .where((hit) => isAtOrInside(hit, box))
+        .firstOrNull;
+    if (hit == null) return false;
+    for (RenderObject? at = hit; at != null; at = at.parent) {
+      if (at is RenderSemanticsAnnotations) {
+        final enabled = at.properties.enabled;
+        if (enabled != null) return !enabled;
+      }
+      if (identical(at, box)) return false;
+    }
+    return false;
+  }
+
+  /// Whether [context] is drawn now, on the route on top.
+  @internal
+  static bool isShowing(BuildContext context) {
+    if (!context.mounted) return false;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return false;
+    if (!_isPainted(box)) return false;
+    return ModalRoute.of(context)?.isCurrent ?? true;
+  }
+
+  /// Where [context] is in its window, covered or not, or null once it is
+  /// gone.
+  @internal
+  static Rect? rectOf(BuildContext context) {
+    if (!context.mounted) return null;
+    final box = context.findRenderObject();
     if (box is! RenderBox || !box.attached || !box.hasSize) return null;
-    if (!_isPainted(box)) return null;
-    final route = ModalRoute.of(element);
-    if (route != null && !route.isCurrent) return null;
-    final view = _viewOf(box);
-    if (view == null) return null;
-    final rect = MatrixUtils.transformRect(
+    return MatrixUtils.transformRect(
       box.getTransformTo(null),
       Offset.zero & box.size,
     );
-    final within = <String>[];
+  }
+
+  /// The ids of the anchors around [element], outermost first.
+  static List<String> _idsAround(Element element) {
+    final ids = <String>[];
     element.visitAncestorElements((ancestor) {
       final outer = ancestor.widget;
-      if (outer is KeyAnchor) within.add(outer.id);
+      if (outer is KeyAnchor) ids.add(outer.id);
       return true;
     });
+    return ids.reversed.toList();
+  }
+
+  KeySpot? _spotOf(Element element) {
+    if (!isShowing(element)) return null;
+    final widget = element.widget;
+    if (widget is! KeyAnchor) return null;
+    final box = element.renderObject! as RenderBox;
+    final view = viewOf(box);
+    if (view == null) return null;
+    final rect = rectOf(element)!;
     return KeySpot._(
       id: widget.id,
-      within: within.reversed.toList(),
+      within: _idsAround(element),
       label: widget.label,
       rect: rect,
-      reachable: _reaches(box, rect.center, view.flutterView.viewId),
+      reachable: reaches(
+        hitTests.at(rect.center, view.flutterView.viewId, target: box),
+        box,
+      ),
       viewId: view.flutterView.viewId,
       context: element,
     );
@@ -293,32 +369,13 @@ final class KeyAnchorRegistry {
     return true;
   }
 
-  static RenderView? _viewOf(RenderObject box) {
+  /// The window [box] is in.
+  @internal
+  static RenderView? viewOf(RenderObject box) {
     RenderObject? node = box;
     while (node != null && node is! RenderView) {
       node = node.parent;
     }
     return node is RenderView ? node : null;
-  }
-
-  /// Whether a pointer at [position] reaches [box]: the first render object
-  /// hit is [box], inside it, or around it (nothing inside [box] takes hits
-  /// there). Anything else is drawn over it.
-  static bool _reaches(RenderBox box, Offset position, int viewId) {
-    final result = HitTestResult();
-    WidgetsBinding.instance.hitTestInView(result, position, viewId);
-    for (final entry in result.path) {
-      final target = entry.target;
-      if (target is! RenderObject) continue;
-      return _isAtOrInside(target, box) || _isAtOrInside(box, target);
-    }
-    return false;
-  }
-
-  static bool _isAtOrInside(RenderObject node, RenderObject outer) {
-    for (RenderObject? at = node; at != null; at = at.parent) {
-      if (identical(at, outer)) return true;
-    }
-    return false;
   }
 }

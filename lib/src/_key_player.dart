@@ -179,6 +179,9 @@ final class _Hand {
   int? pointer;
   Offset position;
 
+  /// The place it is on its way to or on, if any.
+  RenderObject? target;
+
   _Hand(this.cursor, this.device, this.viewId, this.position);
 
   PointerDeviceKind get kind => switch (cursor.kind) {
@@ -203,12 +206,19 @@ final class KeyPlayer {
   /// Pointer and device numbers far from any a platform hands out.
   static var _nextPointer = 0x7A000000;
   static const _firstDevice = 0x7A00;
+  static const _pressDevice = _firstDevice - 1;
 
   final _hands = <String, _Hand>{};
   var _speed = 1.0;
   var _stamp = Duration.zero;
   Completer<void>? _stop;
   ui.PointerDataPacketCallback? _personPackets;
+
+  /// What the caller said the person's press does; null when it did not.
+  KeyPersonPress? _personPress;
+
+  /// The person's devices with a press let through that has not ended.
+  final _personPressing = <int>{};
 
   /// Whether the script playing is an agent's, which may not reach what
   /// [KeyPersonOnly] keeps for the person.
@@ -223,6 +233,29 @@ final class KeyPlayer {
     if (stop != null && !stop.isCompleted) stop.complete();
   }
 
+  /// Whether a press of the person's stops the script playing. Frozen, what
+  /// they can reach is decided already, so only when the caller said so.
+  bool get personStops {
+    if (!isPlaying) return false;
+    return switch (_personPress) {
+      KeyPersonPress.stops => true,
+      KeyPersonPress.ignored => false,
+      null => !_isFrozen,
+    };
+  }
+
+  bool get _isFrozen => host.controller.anchors.hitTests.isFrozen;
+
+  /// Whether one of its mouse cursors is at [point]: what is under it then
+  /// hovers for the script, not for the person.
+  bool hoversAt(Offset point) {
+    return _hands.values.any(
+      (hand) =>
+          hand.kind == PointerDeviceKind.mouse &&
+          (hand.position - point).distance < 0.5,
+    );
+  }
+
   bool get _stopping => _stop?.isCompleted ?? false;
 
   void _checkStop() {
@@ -232,7 +265,7 @@ final class KeyPlayer {
   /// Plays [script]; see [KeyFlowController.play].
   Future<KeyPlayEnd> play(
     KeyScript script, {
-    required KeyPersonPress personPress,
+    required KeyPersonPress? personPress,
     required bool byAgent,
   }) async {
     if (isPlaying) throw StateError('A script is already playing');
@@ -249,11 +282,12 @@ final class KeyPlayer {
     _stop = Completer<void>();
     _speed = script.speed;
     _byAgent = byAgent;
+    _personPress = personPress;
     try {
       await _frame();
       _enter(cursors);
-      _holdOffPerson(personPress);
-      await _fade(to: 1);
+      _holdOffPerson();
+      if (script.steps.any(_usesCursor)) await _fade(to: 1);
       for (final step in script.steps) {
         await _do(step, cursors.first.id);
         host.played(step, cursors.first.id, cursors);
@@ -315,6 +349,7 @@ final class KeyPlayer {
       stage._addCursor(cursor, start);
       if (hand.kind == PointerDeviceKind.mouse) {
         _send(
+          hand,
           PointerAddedEvent(
             viewId: hand.viewId,
             timeStamp: _stamp,
@@ -329,22 +364,10 @@ final class KeyPlayer {
 
   void _leave() {
     for (final hand in _hands.values) {
-      final pointer = hand.pointer;
-      if (pointer != null) {
-        _send(
-          PointerCancelEvent(
-            viewId: hand.viewId,
-            timeStamp: _stamp,
-            pointer: pointer,
-            kind: hand.kind,
-            device: hand.device,
-            position: hand.position,
-          ),
-        );
-        hand.pointer = null;
-      }
+      if (hand.pointer != null) _sendCancel(hand);
       if (hand.kind == PointerDeviceKind.mouse) {
         _send(
+          hand,
           PointerRemovedEvent(
             viewId: hand.viewId,
             timeStamp: _stamp,
@@ -362,21 +385,37 @@ final class KeyPlayer {
   }
 
   /// Keeps the person's own pointer away from the app while the script
-  /// plays, so a stray press cannot change what the script acts on.
-  void _holdOffPerson(KeyPersonPress personPress) {
+  /// plays, so a stray press cannot change what the script acts on. While
+  /// the app is frozen that is seen to already, and it goes where the freeze
+  /// lets it.
+  void _holdOffPerson() {
     final dispatcher = WidgetsBinding.instance.platformDispatcher;
     _personPackets = dispatcher.onPointerDataPacket;
     dispatcher.onPointerDataPacket = (packet) {
       final pressed = packet.data.any(
         (data) => data.change == ui.PointerChange.down,
       );
-      switch (personPress) {
-        case KeyPersonPress.stops:
-          if (pressed) stop();
-        case KeyPersonPress.ignored:
-          break;
+      if (pressed && personStops) stop();
+      final through = packet.data.where(_letsThrough).toList();
+      if (through.isNotEmpty) {
+        _personPackets!(ui.PointerDataPacket(data: through));
       }
     };
+  }
+
+  /// Whether [data] goes on to the app: all of it while the app is frozen,
+  /// and the rest of a press that began then.
+  bool _letsThrough(ui.PointerData data) {
+    final began = _personPressing.contains(data.device);
+    switch (data.change) {
+      case ui.PointerChange.down when _isFrozen:
+        _personPressing.add(data.device);
+      case ui.PointerChange.up || ui.PointerChange.cancel:
+        _personPressing.remove(data.device);
+      default:
+        break;
+    }
+    return began || _isFrozen;
   }
 
   void _letPersonBack() {
@@ -385,7 +424,25 @@ final class KeyPlayer {
     WidgetsBinding.instance.platformDispatcher.onPointerDataPacket =
         personPackets;
     _personPackets = null;
+    _personPressing.clear();
   }
+
+  /// Whether a cursor has anything to do in [step]: one that only types,
+  /// waits or says something would leave it standing about.
+  static bool _usesCursor(KeyStep step) => switch (step) {
+    KeyTypeStep(:final at) => at != null,
+    KeyTogetherStep(:final steps) => steps.any(_usesCursor),
+    KeyPressStep() ||
+    KeyCaptionStep() ||
+    KeyWaitStep() ||
+    KeyWaitForStep() => false,
+    KeyPointStep() ||
+    KeyTapStep() ||
+    KeyHoldStep() ||
+    KeyDragStep() ||
+    KeyScrollToStep() ||
+    KeyRunStep() => true,
+  };
 
   Future<void> _fade({required double to}) async {
     final from = stage.cursors.firstOrNull?.opacity ?? 0;
@@ -475,14 +532,18 @@ final class KeyPlayer {
     if (!view.contains(spot.rect.center)) {
       throw StateError('"$at" is off screen and could not be scrolled to');
     }
-    if (mustReach && !spot.reachable) {
-      throw StateError(
-        '"$at" is covered by something drawn over it, which a press there '
-        'would reach instead',
-      );
-    }
+    if (mustReach) _refuseCovered(spot, at);
+    hand.target = spot.context.findRenderObject();
     if (mustReach) _refusePersonOnly(spot.rect.center, '"$at"');
     return spot;
+  }
+
+  static void _refuseCovered(KeySpot spot, String at) {
+    if (spot.reachable) return;
+    throw StateError(
+      '"$at" is covered by something drawn over it, which a press there '
+      'would reach instead',
+    );
   }
 
   /// The spot [at] names once it stays put from one frame to the next, as
@@ -627,7 +688,7 @@ final class KeyPlayer {
   }
 
   Future<void> _type(String text, {required bool submit}) async {
-    final field = _focusedField();
+    final field = focusedField();
     if (field == null) {
       throw StateError('No text field has the focus to type into');
     }
@@ -663,7 +724,8 @@ final class KeyPlayer {
     }
   }
 
-  static EditableTextState? _focusedField() {
+  /// The text field with the focus, if one has it.
+  static EditableTextState? focusedField() {
     final focused = FocusManager.instance.primaryFocus?.context;
     if (focused == null) return null;
     return focused.findAncestorStateOfType<EditableTextState>();
@@ -756,6 +818,36 @@ final class KeyPlayer {
     }
   }
 
+  // ── Pressing without a script ─────────────────────────────────────────────
+
+  /// Presses the place [at] names; see [KeyFlowController.press].
+  Future<void> press(String at, {required Duration hold}) async {
+    if (isPlaying) {
+      throw StateError('A script is playing, so "$at" cannot be pressed now');
+    }
+    final anchors = host.controller.anchors;
+    final spot = anchors.find(at);
+    if (!(Offset.zero & _viewSize).contains(spot.rect.center)) {
+      throw StateError('"$at" is off screen');
+    }
+    _refuseCovered(spot, at);
+    if (anchors.isDisabled(spot)) throw StateError('"$at" is disabled now');
+    const finger = KeyCursor(id: 'press', kind: KeyCursorKind.touch);
+    final hand = _Hand(finger, _pressDevice, _viewId, spot.rect.center)
+      ..target = spot.context.findRenderObject();
+    _stamp = SchedulerBinding.instance.currentSystemFrameTimeStamp;
+    _sendDown(hand);
+    if (hold > Duration.zero) {
+      await Future<void>.delayed(hold);
+      _stamp += hold;
+    }
+    if (host.mounted) {
+      _sendUp(hand);
+    } else {
+      _sendCancel(hand);
+    }
+  }
+
   // ── Moving and pressing ───────────────────────────────────────────────────
 
   static Duration _travelTime(double distance) {
@@ -793,6 +885,7 @@ final class KeyPlayer {
     stage._update();
     if (hand.kind != PointerDeviceKind.mouse) return;
     _send(
+      hand,
       PointerHoverEvent(
         viewId: hand.viewId,
         timeStamp: _stamp,
@@ -805,10 +898,15 @@ final class KeyPlayer {
   }
 
   void _down(_Hand hand) {
+    stage._pressCursor(hand.cursor.id, pressed: true);
+    _sendDown(hand);
+  }
+
+  void _sendDown(_Hand hand) {
     final pointer = _nextPointer++;
     hand.pointer = pointer;
-    stage._pressCursor(hand.cursor.id, pressed: true);
     _send(
+      hand,
       PointerDownEvent(
         viewId: hand.viewId,
         timeStamp: _stamp,
@@ -827,6 +925,7 @@ final class KeyPlayer {
     stage._cursor(hand.cursor.id).position = to;
     stage._update();
     _send(
+      hand,
       PointerMoveEvent(
         viewId: hand.viewId,
         timeStamp: _stamp,
@@ -841,10 +940,15 @@ final class KeyPlayer {
   }
 
   void _up(_Hand hand) {
+    stage._pressCursor(hand.cursor.id, pressed: false);
+    _sendUp(hand);
+  }
+
+  void _sendUp(_Hand hand) {
     final pointer = hand.pointer!;
     hand.pointer = null;
-    stage._pressCursor(hand.cursor.id, pressed: false);
     _send(
+      hand,
       PointerUpEvent(
         viewId: hand.viewId,
         timeStamp: _stamp,
@@ -856,8 +960,28 @@ final class KeyPlayer {
     );
   }
 
-  static void _send(PointerEvent event) {
-    GestureBinding.instance.handlePointerEvent(event);
+  void _sendCancel(_Hand hand) {
+    final pointer = hand.pointer!;
+    hand.pointer = null;
+    _send(
+      hand,
+      PointerCancelEvent(
+        viewId: hand.viewId,
+        timeStamp: _stamp,
+        pointer: pointer,
+        kind: hand.kind,
+        device: hand.device,
+        position: hand.position,
+      ),
+    );
+  }
+
+  /// Sends the app [event], which no freeze holds back.
+  void _send(_Hand hand, PointerEvent event) {
+    host.controller.anchors.hitTests.open(
+      () => GestureBinding.instance.handlePointerEvent(event),
+      target: hand.target,
+    );
   }
 
   // ── Time ──────────────────────────────────────────────────────────────────

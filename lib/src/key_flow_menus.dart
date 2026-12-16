@@ -179,7 +179,7 @@ class _KeyFlowMenuBarState extends State<KeyFlowMenuBar> {
     return PlatformMenuBar(
       menus: [
         ...widget.leading ?? KeyFlowMenuBar.standardAppMenu(),
-        ...platformMenusOf(tree, onSelected: controller.runEntry),
+        ...platformMenusOf(tree, onSelected: controller.runFromNativeMenu),
         ...widget.trailing,
       ],
       child: widget.child,

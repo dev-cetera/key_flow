@@ -389,6 +389,39 @@ void main() {
       expect(save['reachable'], isTrue);
     });
 
+    testWidgets('a see-through layer covers nothing', (tester) async {
+      await tester.pumpWidget(
+        app(
+          body: Stack(
+            children: [
+              KeyAnchor(
+                id: 'under',
+                child: TextButton(
+                  onPressed: () => log.add('under'),
+                  child: const Text('Under'),
+                ),
+              ),
+              Positioned.fill(
+                child: DragTarget<int>(
+                  builder: (context, _, _) => const SizedBox.expand(),
+                ),
+              ),
+              const Positioned.fill(
+                child: LongPressDraggable<int>(
+                  hitTestBehavior: HitTestBehavior.translucent,
+                  feedback: SizedBox(),
+                  child: SizedBox.expand(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      expect(controller.findSpot('under').reachable, isTrue);
+      await playAll(tester, controller, script([const KeyStep.tap('under')]));
+      expect(log, ['under']);
+    });
+
     testWidgets('a tap on something covered fails', (tester) async {
       await tester.pumpWidget(
         app(
@@ -510,6 +543,35 @@ void main() {
       await tester.pump();
       expect(find.text('Ana'), findsNothing);
       expect(find.text('Two people at once'), findsNothing);
+    });
+
+    testWidgets('a script that only types shows no cursor', (tester) async {
+      await tester.pumpWidget(app());
+      await tester.tap(find.byType(TextField));
+      var labelOpacity = 1.0;
+      await playAll(
+        tester,
+        controller,
+        script(
+          [const KeyStep.type('Milk')],
+          cursors: const [
+            KeyCursor(id: 'ana', kind: KeyCursorKind.mouse, label: 'Ana'),
+          ],
+        ),
+        meanwhile: () async => labelOpacity = tester
+            .widget<Opacity>(
+              find
+                  .ancestor(
+                    of: find.text('Ana'),
+                    matching: find.byType(Opacity),
+                  )
+                  .first,
+            )
+            .opacity,
+        meanwhileAtFrame: 20,
+      );
+      expect(text.text, 'Milk');
+      expect(labelOpacity, 0);
     });
 
     testWidgets('a target that never stops moving fails the script', (

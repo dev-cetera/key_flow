@@ -16,6 +16,7 @@ import 'dart:async';
 import 'package:flutter/gestures.dart';
 
 import '/key_flow.dart';
+import '_key_hit_tests.dart';
 
 // ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
 
@@ -223,27 +224,18 @@ final class KeyRecorder {
   _Aim _aimAt(PointerDownEvent event) {
     final result = HitTestResult();
     WidgetsBinding.instance.hitTestInView(result, event.position, event.viewId);
-    RenderObject? hit;
-    for (final entry in result.path) {
-      final target = entry.target;
-      if (target is RenderObject) {
-        hit = target;
-        break;
-      }
-    }
+    final hits = renderObjectsIn(result);
     final spots = host.controller.spots;
     KeySpot? best;
-    if (hit != null) {
-      for (final spot in spots) {
-        final box = spot.context.findRenderObject();
-        if (box == null || !_isAtOrInside(hit, box)) continue;
-        if (best == null || spot.within.length > best.within.length) {
-          best = spot;
-        }
+    for (final spot in spots) {
+      final box = spot.context.findRenderObject();
+      if (box == null || !hits.any((hit) => isAtOrInside(hit, box))) continue;
+      if (best == null || spot.within.length > best.within.length) {
+        best = spot;
       }
     }
     if (best == null) {
-      return _Aim.none(hit == null ? 'nothing' : hit.toStringShort());
+      return _Aim.none(hits.firstOrNull?.toStringShort() ?? 'nothing');
     }
     final scrollable = _scrollableAround(best);
     String? list;
@@ -307,13 +299,6 @@ final class KeyRecorder {
         .toList()
         .indexWhere((other) => identical(other.context, spot.context));
     return '$text[$index]';
-  }
-
-  static bool _isAtOrInside(RenderObject node, RenderObject outer) {
-    for (RenderObject? at = node; at != null; at = at.parent) {
-      if (identical(at, outer)) return true;
-    }
-    return false;
   }
 
   static Duration _round(Duration duration) {
