@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## [0.8.0]
+
+- Merge branch 'main' into prod
+
+
 ## [0.7.0]
 
 - feat: `KeyPersonOnly` keeps controls for the person alone (approving what an agent asks for, answering the app's questions, a stop-everything switch): no letters in jump mode, and an agent's script, bridge call or keys fail on them
