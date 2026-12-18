@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## [0.9.0]
+
+- Merge branch 'main' into prod
+
+
 ## [0.8.0]
 
 - Merge branch 'main' into prod
