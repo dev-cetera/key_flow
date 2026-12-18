@@ -20,7 +20,18 @@ import '/key_flow.dart';
 
 // ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
 
-/// How key_flow's panels, focus rings and key caps look.
+/// How a touch cursor (a fingertip) is drawn.
+enum KeyFingerLook {
+  /// A see-through disc in the cursor's colour, with a white rim.
+  dot,
+
+  /// A hollow grey ring, like the touches a phone's screen recording shows.
+  ring,
+}
+
+// ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
+
+/// How key_flow's panels, focus rings, key caps and cursors look.
 ///
 /// Taken from the app's [Theme] unless [KeyFlow.style] gives one.
 @immutable
@@ -58,6 +69,9 @@ class KeyFlowStyle {
   /// The width of the focus ring around a [KeyTarget].
   final double focusRingWidth;
 
+  /// How a touch cursor is drawn.
+  final KeyFingerLook fingerLook;
+
   const KeyFlowStyle({
     required this.surface,
     required this.onSurface,
@@ -70,6 +84,7 @@ class KeyFlowStyle {
     this.radius = 10,
     this.textStyle = const TextStyle(fontSize: 14),
     this.focusRingWidth = 2,
+    this.fingerLook = KeyFingerLook.dot,
   });
 
   /// The style drawn from [theme]'s colours and body text.
@@ -108,6 +123,7 @@ class KeyFlowStyle {
     double? radius,
     TextStyle? textStyle,
     double? focusRingWidth,
+    KeyFingerLook? fingerLook,
   }) {
     return KeyFlowStyle(
       surface: surface ?? this.surface,
@@ -121,6 +137,7 @@ class KeyFlowStyle {
       radius: radius ?? this.radius,
       textStyle: textStyle ?? this.textStyle,
       focusRingWidth: focusRingWidth ?? this.focusRingWidth,
+      fingerLook: fingerLook ?? this.fingerLook,
     );
   }
 
@@ -137,7 +154,8 @@ class KeyFlowStyle {
         other.scrim == scrim &&
         other.radius == radius &&
         other.textStyle == textStyle &&
-        other.focusRingWidth == focusRingWidth;
+        other.focusRingWidth == focusRingWidth &&
+        other.fingerLook == fingerLook;
   }
 
   @override
@@ -153,6 +171,7 @@ class KeyFlowStyle {
     radius,
     textStyle,
     focusRingWidth,
+    fingerLook,
   );
 }
 

@@ -1168,10 +1168,15 @@ class _KeyStageLayerState extends State<KeyStageLayer>
             opacity: stageCursor.opacity,
             child: CustomPaint(
               size: const Size(44, 44),
-              painter: _FingerPainter(
-                color: color,
-                pressed: stageCursor.pressed,
-              ),
+              painter: switch (style.fingerLook) {
+                KeyFingerLook.dot => _FingerPainter(
+                  color: color,
+                  pressed: stageCursor.pressed,
+                ),
+                KeyFingerLook.ring => _RingFingerPainter(
+                  pressed: stageCursor.pressed,
+                ),
+              },
             ),
           ),
         ),
@@ -1387,6 +1392,42 @@ class _ArrowPainter extends CustomPainter {
   @override
   bool shouldRepaint(_ArrowPainter oldDelegate) {
     return oldDelegate.color != color || oldDelegate.pressed != pressed;
+  }
+}
+
+/// A fingertip as a hollow grey ring centred in its box, which shrinks a
+/// little while it presses.
+class _RingFingerPainter extends CustomPainter {
+  final bool pressed;
+
+  const _RingFingerPainter({required this.pressed});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final radius = pressed ? 13.0 : 15.0;
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4
+        ..color = const Color(0x1F000000)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2),
+    );
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3
+        ..color = const Color(0xFF6F6F6F),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_RingFingerPainter oldDelegate) {
+    return oldDelegate.pressed != pressed;
   }
 }
 
